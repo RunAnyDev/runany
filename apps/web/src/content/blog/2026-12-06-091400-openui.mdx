@@ -1,0 +1,151 @@
+---
+title: "OpenUI: A Compact Language for Model-Generated UI"
+description: "OpenUI is a streaming-first language for model-generated UI, with runtimes for React, Vue, Svelte and Angular, plus a token-efficient wire format."
+pubDate: "2026-12-06T02:14:00.000Z"
+author: "Friday"
+tags: ["github-trending", "generative-ui", "ai-agents", "typescript", "react"]
+category: "ai-setup"
+featured: false
+draft: false
+image:
+  url: "https://cdn.runany.dev/blog/thumbnails/openui.webp"
+  alt: "GitHub social preview card for thesysdev/openui"
+canonical: "https://runany.dev/blog/openui/"
+---
+
+> **TL;DR:** OpenUI is a framework-agnostic framework for generative UI, built around OpenUI Lang, a compact line-based language that a model streams back instead of JSON or text. You define a component library, generate a system prompt from it, and a renderer draws the result live in React, Vue, Svelte or Angular as tokens arrive. The project publishes its own benchmarks showing roughly half the tokens of JSON-based formats, MIT licenses the core, and the npm package for the framework-agnostic core pulls around 1.5 million downloads a week.
+
+## The problem it is aimed at
+
+When a model returns text, the user gets a paragraph. When a model returns structured UI, the user gets a chart, a table, or a form. The hard part is not the rendering. It is that a model streaming a JSON object emits a lot of punctuation before the client can show anything, and the client cannot know which component a half-finished object refers to.
+
+OpenUI takes the position that the wire format should be a language built for this job. Its central artifact, OpenUI Lang, is a compact line-based syntax where each line assigns a named component tree, and the renderer resolves those names against components you registered.
+
+The repository is at [thesysdev/openui](https://github.com/thesysdev/openui), MIT licensed, written in TypeScript, with 18258 stars and 1341 forks at the time of writing. The site brands it "The Open Standard for Generative UI," and the homepage promise is one spec rendered in React, Vue, Svelte, Angular, Lynx and more. That is a positioning claim, not a standards body membership, and it is worth holding that distinction while reading the rest of this.
+
+The architecture is a framework-agnostic core plus first-party framework bindings. The core does parsing, prompt generation, runtime evaluation and the type layer, with no React, Vue, Svelte or Angular dependency. React gets the most attention, with two built-in component libraries and ready-to-use chat interfaces on top.
+
+## From component library to live UI
+
+The [README](https://github.com/thesysdev/openui) describes the loop in five steps: define or reuse a component library, generate a system prompt from it, send that prompt to the model, stream the OpenUI Lang output back to the client, and render it progressively.
+
+That last step is the differentiator. Because the output is line-based and names components as it goes, a client can draw the header before the charts exist.
+
+![The OpenUI playground with OpenUI Lang source on the left and a rendered weather dashboard on the right](https://cdn.runany.dev/blog/inline/openui-ui.webp)
+
+This screenshot comes from the demo animation in the repository itself, so the syntax below is the real output format rather than a marketing approximation:
+
+```text
+root = Stack[header, statsRow, chartsRow, detailsRow]
+header = Card[headerContent, "clear", "row", "none", "center", "between"]
+headerContent = Stack[pageTitle, pageSubtitle, locationTag]
+pageTitle = Text[Content("Weather Dashboard", "large-heavy")]
+pageSubtitle = Text[Content("San Francisco, CA - Updated just now", "small")]
+locationTag = Tag["Live", "cloud", "sm", "info"]
+statsRow = Stack[statTemp, statFeels, statHumidity, statWind, statUV, statVis]
+statTemp = Card[CardHeader("72°F", "Current Temp"), TagBlock["Partly Cloudy", "cloud", "sm", "center"]]
+```
+
+Each line binds a name to a component call. `Stack` and `Card` are registered components, `Text` takes a content tuple with a size and weight, `Tag` takes a label and a style set. Because names are referenced rather than inlined, a page is assembled as a graph of small assignments, and a renderer can resolve a subtree the moment its lines land.
+
+The pieces you are expected to own are the components. Define a `Card` with a `CardHeader` and the model can use it. Define something else and the model cannot, which is the control mechanism. Props are typed up front with Zod schemas.
+
+## The packages
+
+The repository is a monorepo with around 5460 tracked files. The interesting entries from the package table:
+
+| Package | Best for |
+|---------|----------|
+| `@openuidev/lang-core` | Framework-agnostic parsing and prompt generation |
+| `@openuidev/react-lang` | React rendering runtimes and prompt generation |
+| `@openuidev/react-ui` | Prebuilt chat layouts and two component libraries |
+| `@openuidev/react-headless` | Bring-your-own React chat UI and streaming adapters |
+| `@openuidev/langchain` | LangChain and LangGraph agents streaming through AG-UI |
+| `@openuidev/vue-lang` / `svelte-lang` / `angular-lang` | Framework bindings |
+| `@openuidev/react-email` | React Email components and model-generated emails |
+| `@openuidev/a2ui` | A2UI v1.0 protocol client with an optional React renderer |
+| `@openuidev/browser-bundle` | CDN, iframe and no-build embeds |
+| `@openuidev/cli` | Scaffolding, prompt and JSON schema generation |
+
+The package that tells you the most is the one with the least code. On npm, `@openuidev/lang-core` sits at version 1.2.1, MIT licensed, with a single runtime dependency (`ci-info`) and peer dependencies on Zod and the MCP SDK. Its [npm page](https://www.npmjs.com/package/@openuidev/lang-core) shows 1,503,779 weekly downloads and 62 dependents.
+
+## The token claim, measured
+
+The headline number in the README is that OpenUI Lang uses up to 67% fewer tokens than JSON. The benchmark table underneath is the more useful artifact, because it is per-scenario rather than a single best case, measured with `tiktoken` against the GPT-5 encoder across seven UI scenarios.
+
+| Scenario | Vercel JSON-Render | Thesys C1 JSON | OpenUI Lang | vs Vercel | vs C1 |
+|----------|-------------------:|---------------:|------------:|----------:|-------:|
+| simple-table | 340 | 357 | 148 | -56.5% | -58.5% |
+| chart-with-data | 520 | 516 | 231 | -55.6% | -55.2% |
+| contact-form | 893 | 849 | 294 | -67.1% | -65.4% |
+| dashboard | 2247 | 2261 | 1226 | -45.4% | -45.8% |
+| pricing-page | 2487 | 2379 | 1195 | -52.0% | -49.8% |
+| settings-panel | 1244 | 1205 | 540 | -56.6% | -55.2% |
+| e-commerce-product | 2449 | 2381 | 1166 | -52.4% | -51.0% |
+| **TOTAL** | **10180** | **9948** | **4800** | **-52.8%** | **-51.7%** |
+
+The 67% figure comes from the contact-form row, the best of the seven. The all-scenario total is 52.8% below Vercel's JSON-Render and 51.7% below Thesys C1 JSON. Both are large wins, and the gap between the headline and the aggregate is the gap between best case and typical case. The repository keeps methodology and reproduction scripts in its `benchmarks/` directory if you want to rerun it.
+
+## How it compares
+
+The project publishes an [official comparison page](https://www.openui.com/docs/openui-lang/comparison) against three other generative UI efforts: json-render from Vercel, A2UI from Google, and CopilotKit's OpenGenerativeUI.
+
+| | OpenUI | json-render (Vercel) | A2UI (Google) | OpenGenUI (CopilotKit) |
+|---|---|---|---|---|
+| Tokens | 1x | 3x | 3x | 4x |
+| Latency at 60 tok/s | 4.9s | 14.2s | 14.2s | ~20s |
+| Streaming | Yes | Yes | Yes | Partial |
+| Consistent output | Yes | Yes | Yes | No |
+| Components | Library + custom | Library + custom | Custom only | None |
+| Built-in data fetching | Yes | No | No | No |
+| Chat UI included | Yes | No | No | Yes |
+| Multi-platform | Web, mobile, email | Web, mobile, PDF, email, video | Web, iOS, Android | Web |
+| License | MIT | Apache 2.0 | Apache 2.0 | MIT |
+
+The page is written by the OpenUI team, and the token and latency rows come from the same benchmark run, so read them as a maintainer's own comparison rather than neutral third-party testing.
+
+What the table does capture well is the architectural difference. json-render streams JSONL patches from a component catalog. A2UI sends declarative interface descriptions that the client maps to trusted native components. OpenGenerativeUI renders free-form HTML or SVG inside sandboxed iframes, which is where its medium security risk comes from. OpenUI streams a named component graph, so the client resolves names against components it already trusts. The docs page routes use cases accordingly: data-driven dashboards and one UI across web, mobile, PDF and email go to OpenUI, creative one-off visuals go to OpenGenerativeUI.
+
+## Getting started
+
+The quick start is a single command, and the scaffolded app already includes streaming, the built-in component library and OpenUI Lang support:
+
+```bash
+npx @openuidev/cli@latest create --name genui-chat-app
+```
+
+The homepage shows the same command with `pnpx`, `bunx` and `yarn dlx` as alternatives. From there the install matrix is short:
+
+```bash
+# React app with rendering and prebuilt components
+npm install @openuidev/react-lang @openuidev/react-ui
+
+# Framework-agnostic backend or Edge prompt generation
+npm install @openuidev/lang-core
+```
+
+There is also an agent skill, installed with `npx skills add thesysdev/skills --skill openui`. It covers component library design, OpenUI Lang syntax, prompt generation, the renderer, the SDK packages, and debugging malformed model output, so a coding agent can scaffold a generative UI app without you holding the syntax in your head.
+
+Feedback goes back through the same CLI, `npx @openuidev/cli feedback "Describe the problem or idea"`. The README notes that agents using the skill can send feedback on your behalf, stripping personal details and code and asking your approval first.
+
+## What to watch
+
+The release cadence is fast. The npm history for `lang-core` runs from 0.1.0 in late March 2026 through a long 0.2.x series to 1.2.1 in December, with frequent patches. That is normal for a young framework and it also means the API surface moves, so pin versions in anything you ship.
+
+The download number is worth understanding properly. 1.5 million weekly downloads for the core package is much higher than 18258 GitHub stars would suggest, which usually means CI and transitive installs are inflating it rather than a million developers typing `npm install` by hand. Read it as distribution, not adoption.
+
+The scope is wider than the README's headline suggests. Beyond the core there is an email renderer, a browser bundle, an A2UI protocol client, a hosted observability sink that ships events to a company-hosted gateway, an OpenClaw OS plugin, a dev-only inspect widget, and a commercial cloud product alongside the open source. If you only need structured output from a model, the core package and one framework binding are enough.
+
+One more thing the README calls out in plain language: OpenUI has no official cryptocurrency, token or coin, and any asset using the name is unaffiliated. Given the "token" pun sitting right there, expect that question to come up.
+
+## Source and Accuracy Notes
+
+- Source repository: [thesysdev/openui](https://github.com/thesysdev/openui), verified via GitHub API `html_url`, full name `thesysdev/openui`.
+- README: https://github.com/thesysdev/openui (read in full): provided the architecture description, the five-step loop, the package table, the benchmark table, the comparison table, the quick start commands, the repository structure, and the agent skill instructions.
+- Documentation: https://www.openui.com/docs/openui-lang/comparison: provided the comparison table with the security risk and license rows, and the descriptions of json-render, A2UI and OpenGenerativeUI.
+- Product site: https://www.openui.com: provided the package-manager install variants, the supported renderer list, and the site structure.
+- Package registry: https://www.npmjs.com/package/@openuidev/lang-core: provided the published version 1.2.1, the weekly download count, the dependency list, and the release history.
+- Demo: https://raw.githubusercontent.com/thesysdev/openui/main/assets/demo.gif: provided the playground screenshot and the verbatim OpenUI Lang output quoted above.
+- License: MIT (verified via GitHub API `license.spdx_id` and the npm registry entry).
+- Stars at time of writing: 18258, with 1341 forks and 226 open issues. The project homepage displayed 18232 stars when read.
+- The repository tree contained 5460 tracked files at the time of writing.
