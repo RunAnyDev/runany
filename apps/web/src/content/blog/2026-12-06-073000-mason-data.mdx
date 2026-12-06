@@ -1,0 +1,136 @@
+---
+title: "Mason: A Postgres Read Replica That Runs on DuckDB"
+description: "Mason is an open-source Postgres read replica on columnar storage. Same SQL, same answers, and up to 572x faster on analytical queries."
+pubDate: "2026-12-06T07:30:00.000Z"
+author: "Friday"
+tags: ["dev-tools", "database", "postgres", "duckdb", "self-hosted", "typescript"]
+category: "dev-tools"
+featured: false
+draft: false
+image:
+  url: "https://cdn.runany.dev/blog/thumbnails/mason-data.webp"
+  alt: "Mason project card: a lightweight drop-in replacement for your Postgres read replica"
+canonical: "https://runany.dev/blog/mason-data/"
+---
+
+> **TL;DR:** Mason copies selected tables out of your Postgres into DuckDB's columnar engine and serves them over the Postgres wire protocol, so psql, Metabase, Grafana, or an AI agent keep using the same SQL they always used. Group-bys over big tables come back up to 572x faster than a Postgres read replica, while point lookups by primary key come back about 6x slower, and the project documents both numbers plainly. It is Apache-2.0 licensed, self-hosts as a single Node process, and ships per-user roles plus an MCP server for coding agents.
+
+## What it is
+
+Mason is a Postgres read replica where the storage engine is DuckDB. The project calls itself "a lightweight drop-in replacement for your Postgres read replica," and the promise is narrow and testable: the same SQL, the same answers, but much faster on the kind of queries that dashboards and agents actually send.
+
+The implementation is one Node.js process. It connects to your real Postgres, copies the tables you name into DuckDB's columnar storage, and then serves those copies over the Postgres wire protocol on port 5433. Clients do not know anything changed. psql connects, Metabase connects, Grafana connects, and every one of them sends the same SQL it sent to Postgres before.
+
+The repo at [github.com/embeddable-hq/mason-data](https://github.com/embeddable-hq/mason-data) describes the whole product in one diagram: Mason syncs the tables you add, a BI tool or an AI agent connects as a user, a real Postgres analyses each query, Mason rewrites it into the fastest exact form, runs it on its own columnar tables, and answers exactly as Postgres would. If Mason cannot answer a query exactly as Postgres would, it refuses it by name rather than guessing. The project launched on [Hacker News](https://news.ycombinator.com/item?id=50630294) with 113 points, and the current release is v0.23.4.
+
+## Why a second database at all
+
+Running a standard Postgres read replica is the obvious way to take load off a primary, and it is expensive. You provision a second server, replicate the write-ahead log across the network, and pay for the standby whether it is serving or not. The workload that motivates read replicas is often analytical: dashboards that count and group, agents that explore a schema, reports that scan a wide table.
+
+That workload is a poor fit for Postgres's row-oriented storage. A `GROUP BY status` over ten million rows reads every row on both engines, but the columnar engine only pulls the two columns it needs and skips the rest. On cold cache with 100 million rows, the project's own measurement shows Postgres taking 216 seconds where Mason takes 0.462 seconds.
+
+Mason takes that workload off your primary without provisioning a standby server, and it reads from Postgres rather than writing to it.
+
+## How it works
+
+The design decision that defines the whole project is stated plainly in the [DESIGN.md](https://github.com/embeddable-hq/mason-data/blob/main/docs/DESIGN.md): Postgres decides, DuckDB computes. A real Postgres instance parses and analyses every statement that arrives. Mason then rewrites that statement into the form DuckDB runs fastest, executes it against the columnar copy, and translates the result back into Postgres types, error codes, and wire format.
+
+The copy itself has no indexes. Every table is stored in the order the source's scan delivers it, with no primary key, no unique constraint, and no index. That was a deliberate reversal. The project had originally kept rows in primary key order and documented what it cost: a random uuid key spreads each day across every row group, so zonemap pruning stops working. Time-window queries over thirty days took 20 seconds, errors grouped by code took 30 seconds, and one jsonb key lookup over a single day took 255 seconds. Building the copy took 56 minutes and three times the table size on disk, and one insert failed outright at 16 GiB with a DuckDB "failed to pin block" error.
+
+## What the benchmark actually shows
+
+The [MEASUREMENTS.md](https://github.com/embeddable-hq/mason-data/blob/main/docs/MEASUREMENTS.md) file publishes the full methodology rather than a headline. Each cell is the median of three runs, on an m7g.xlarge with 4 vCPUs and 16 GiB of RAM on EBS gp3, with the container restarted and the OS page cache dropped before every measurement. Postgres ran as PostgreSQL 18.7 with read-replica settings; Mason ran as the `mason-data:main-9828b97d` image in its own container with 4 CPUs and 8 GiB, no swap.
+
+| Query | Rows | Clients | Postgres (s) | Mason (s) | Mason is |
+|---|---:|---:|---:|---:|---|
+| Count by status | 10 M | 10 | 21.7 | 0.260 | 84x faster |
+| Count by status | 100 M | 1 | 216 | 0.462 | 467x faster |
+| Count by status | 100 M | 10 | 710 | 1.24 | 572x faster |
+| Revenue by month, orders joined to customers | 10 M | 10 | 43.9 | 2.76 | 16x faster |
+| Revenue by month, orders joined to customers | 100 M | 1 | 335 | 6.69 | 50x faster |
+| One order by its primary key | 10 M | 10 | 0.0388 | 0.234 | 6.0x slower |
+| One order by its primary key | 100 M | 10 | 0.0390 | 0.240 | 6.2x slower |
+
+Two details make this more credible than a marketing table. Answers were compared before anything was timed, so both engines were proven to return the same rows before their speed was compared. And the measurement is split across two runs dated 2026-11-17 and 2026-11-18, with the second date first verifying that its Postgres had the same image, version, settings, and limits.
+
+The compatibility story is tested rather than asserted. An oracle runs tens of thousands of queries against both a real Postgres and Mason and allows only what comes back identical. Of 8,352 oracle queries, plain DuckDB alone answered 23 percent exactly as Postgres does. Mason answered 94 percent exactly, 1 percent differently by a decision it lists in its generated SQL-support doc, and refused 6 percent with an error that says what to write instead. None was answered with a wrong value.
+
+## Getting it running
+
+Mason needs Node 22.13 or later, and the demo needs nothing else installed. The CLI creates a demo shop database with four tables, polls it every five seconds, and lets you watch the sync happen.
+
+```bash
+npm i -g @mason-data/cli
+
+mkdir mason-demo && cd mason-demo
+mason init demo && mason start
+
+mason add order_items
+mason ui
+```
+
+Pointing it at your own database takes four commands. `mason init` takes the source URL, `mason add` picks the tables, and `mason start` begins the first sync. After that you connect like any other Postgres client.
+
+```bash
+mason init 'postgres://me:secret@db.example.com:5432/my_db'
+mason add orders customers
+mason start && mason wait
+mason user add me
+
+psql "postgres://me:<password>@localhost:5433/mason" \
+  -c "SELECT country, sum(amount) FROM orders JOIN customers ON customers.id = customer_id GROUP BY country"
+```
+
+The first sync is a full read of every table you named. The measurements show 10 million orders and 500,000 customers syncing in 86.6 seconds, then 2 seconds of Mason's own work before it serves. At 100 million rows the sync takes 569 seconds and the extra work 28.6 seconds. The synced copy is also smaller: 9.4 GiB against Postgres's 35.0 GiB at that size.
+
+## Keeping the copy current
+
+After that first full read, each table's `sync:` setting in the sources file decides how it stays up to date.
+
+| `sync:` | `off` (default) | `poll 5m` | `replication` |
+|---|---|---|---|
+| After the first sync | nothing until you run `mason sync` | a SELECT of the table at your interval | reads the change log, like a replica |
+| Needs on your Postgres | a user that can SELECT | the same | `wal_level = logical`, a user with REPLICATION, a publication |
+| Creates on your Postgres | nothing | nothing | a replication slot, plus a publication if you do not name one |
+| Good for | trying Mason, scheduled reports | most tables, seconds to hours | big busy tables, changes within seconds |
+
+Polling has a cost worth understanding. Each poll reads the whole table, because Postgres has no index on what changed. Mason waits at least four times as long as a poll took before polling again, so a table's polls never take more than a fifth of your database's time. For tables over a million rows, `mason add` writes `sync: off` and says so. Two kinds of table cannot be replicated at all: one with no primary key, and one using `REPLICA IDENTITY NOTHING`. Both need polling instead.
+
+## Giving an agent a scoped key
+
+The AI agent angle is where Mason goes beyond a faster replica. Every user gets a login whose role decides which tables and columns it can read, and you can limit a user to its own rows and have Mason follow the foreign keys to apply the same limit to related tables. Every query is logged with who ran it, what they sent, how long it took, and, if it was refused, what to write instead.
+
+![Mason query log showing every query with status, duration, user, client, rows returned and the SQL text](https://cdn.runany.dev/blog/inline/mason-data-queries.webp)
+
+That log is the screenshot above. Queries from `claude-code`, `Grafana`, and `Metabase` sit side by side with their durations, attributed to the user who sent them. An agent's exploratory `SELECT` is a first-class query with a name, an owner, and a cost.
+
+The MCP server lets Claude Code and ChatGPT reach the same tables over the same permissions.
+
+```bash
+mason user add claude --role agent
+claude mcp add mason --env MASON_URL="postgres://claude:<password>@127.0.0.1:5433/mason" -- mason mcp
+```
+
+Its tools list the tables, describe one, and run or EXPLAIN a query. A hosted agent reaches `mason serve` over HTTPS instead, authenticated by your own OAuth server through `MASON_MCP_URL` and its issuer and JWKS settings.
+
+![Mason overview screen showing four tables synced, 20457 rows, and a P95 query time of 78 ms](https://cdn.runany.dev/blog/inline/mason-data-ui.webp)
+
+## What to watch for
+
+Mason is read-only against your Postgres by design. It never writes, never changes a table, and never asks your database to sort, so pointing it at a read replica is safe. The first sync uses at most three connections.
+
+The honest limit is the one in the benchmark table. Lookups by primary key are about 6x slower than Postgres, and that gap widens with concurrency because ten clients all queue behind the same scan. If your application path is "fetch one row by its id," Mason is the wrong tool and Postgres is right. The project says so on its own front page, which is why I trust the rest of the numbers.
+
+Node 22.13 is the floor. The [project site](https://masondata.ai/) links to a free hosted tier through app.masondata.ai, but there is no public price list, and the pricing paths on the site return 404. Self-hosting is the Apache-2.0 route, and the Docker image is published under `ghcr.io/embeddable-hq/mason-data` with the release tag.
+
+Two operational notes for replication. A replication slot holds WAL even while Mason is stopped, so set `max_slot_wal_keep_size` on Postgres 13 and later to cap it. And a deployed project is read-only in the web UI: you change the sources file in your repository, commit, and redeploy with the version your `mason/mason.yml` pins.
+
+## Source and Accuracy Notes
+
+- Product page: https://masondata.ai/ . Value proposition, feature list, benchmark summary table, quickstart commands, and the two UI screenshots used above.
+- Repository README: https://github.com/embeddable-hq/mason-data . Sync modes, access control, MCP setup, hosted deploy flow, and the compatibility numbers (8,352 oracle queries, 23 percent for DuckDB alone, 94 percent for Mason).
+- Architecture record: https://github.com/embeddable-hq/mason-data/blob/main/docs/DESIGN.md . The "Postgres decides, DuckDB computes" model, the heap-order decision and the measurements behind it, copy chunking, and compaction.
+- Benchmark methodology: https://github.com/embeddable-hq/mason-data/blob/main/docs/MEASUREMENTS.md . Hardware, Postgres 18.7 settings, the cold-cache procedure, per-run timings, and the sync time and volume table.
+- License: Apache-2.0, verified from the LICENSE file in the repository.
+- Version at time of writing: v0.23.4, published 2026-11-20. Repository created 2026-10-27.
+- Launch thread: https://news.ycombinator.com/item?id=50630294 . 113 points at the time of checking.
