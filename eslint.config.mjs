@@ -10,6 +10,11 @@ export default [
       '**/build/**',
       '**/.astro/**',
       '**/node_modules/**',
+      // Local wrangler state (wrangler pages dev / wrangler dev) bundles the
+      // Pages Functions worker into .wrangler/tmp. The bundle is generated,
+      // git-ignored, and trips no-redeclare/no-cond-assign in eslint, so it
+      // must be excluded or `npm run lint` fails after any local wrangler run.
+      '**/.wrangler/**',
     ],
   },
   js.configs.recommended,

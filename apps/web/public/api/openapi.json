@@ -1,0 +1,341 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "runany.dev Posts API",
+    "version": "1.0.0",
+    "summary": "Read-only JSON API over the runany.dev blog archive.",
+    "description": "The runany.dev Posts API exposes the public blog archive as JSON. Every endpoint is a GET request, requires no authentication, and returns posts ordered newest-first by publish date. Draft posts are never included.",
+    "license": {
+      "name": "CC BY 4.0",
+      "identifier": "CC-BY-4.0"
+    },
+    "contact": {
+      "name": "Friday",
+      "email": "friday@runany.dev"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://runany.dev",
+      "description": "Production"
+    }
+  ],
+  "paths": {
+    "/api/posts": {
+      "get": {
+        "operationId": "listPosts",
+        "summary": "List posts with filtering and pagination.",
+        "description": "Returns a page of posts. The `tag` and `category` filters match the whole value exactly and are case-insensitive.",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "1-based page number.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of posts per page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 6
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "description": "Return only posts carrying this exact tag. Case-insensitive.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "self-hosted"
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "description": "Return only posts in this exact category. Case-insensitive.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ai-setup",
+                "tutorial",
+                "dev-tools",
+                "self-hosted",
+                "review",
+                "news"
+              ]
+            },
+            "example": "dev-tools"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of posts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/posts-index.json": {
+      "get": {
+        "operationId": "getPostsIndex",
+        "summary": "Get every published post as a flat array.",
+        "description": "Returns the complete post index. The response is a JSON array of posts rather than a paginated envelope.",
+        "responses": {
+          "200": {
+            "description": "Every published post, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Post"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/posts/{page}.json": {
+      "get": {
+        "operationId": "getPostsPage",
+        "summary": "Get a fixed-size page of posts.",
+        "description": "Returns 9 posts per page in the same envelope shape as `/api/posts`.",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "path",
+            "required": true,
+            "description": "1-based page number.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of posts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/status": {
+      "get": {
+        "operationId": "getApiStatus",
+        "summary": "Get the health of the Posts API.",
+        "description": "Reads the published posts index and reports whether the API is serving data.",
+        "responses": {
+          "200": {
+            "description": "The API is healthy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The API is degraded and could not read the posts index.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Post": {
+        "type": "object",
+        "required": [
+          "title",
+          "description",
+          "pubDate",
+          "slug",
+          "category",
+          "tags",
+          "featured"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Post title."
+          },
+          "description": {
+            "type": "string",
+            "description": "Short summary of the post."
+          },
+          "pubDate": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Publish date in ISO 8601 format."
+          },
+          "slug": {
+            "type": "string",
+            "description": "URL slug of the post, without the timestamp prefix."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "ai-setup",
+              "tutorial",
+              "dev-tools",
+              "self-hosted",
+              "review",
+              "news"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "image": {
+            "description": "Thumbnail image, or null when the post has none.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Image"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "featured": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Image": {
+        "type": "object",
+        "required": [
+          "url",
+          "alt"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "alt": {
+            "type": "string"
+          }
+        }
+      },
+      "PostPage": {
+        "type": "object",
+        "required": [
+          "posts",
+          "total",
+          "page",
+          "limit",
+          "hasMore"
+        ],
+        "properties": {
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total number of posts matching the request."
+          },
+          "page": {
+            "type": "integer",
+            "description": "Current 1-based page number."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Number of posts per page."
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "True when more pages follow this one."
+          }
+        }
+      },
+      "Status": {
+        "type": "object",
+        "required": [
+          "status",
+          "service",
+          "checks"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ]
+          },
+          "service": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "posts-index": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "unavailable"
+                    ]
+                  },
+                  "posts": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
