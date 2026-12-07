@@ -14,6 +14,17 @@
  * The key is imported twice: once extractable, to read the public part of
  * the key for the key set, and once not extractable, for signing. Only the
  * non-extractable copy is used to sign.
+ *
+ * Rotating the key means writing a new PEM into the secret:
+ *
+ *   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+ *     -out ~/.runany/oauth-signing-key.pem
+ *   node -e "const fs=require('fs');fs.writeFileSync('/tmp/secret.json',JSON.stringify({OAUTH_SIGNING_KEY:fs.readFileSync(process.argv[1],'utf8')}))" ~/.runany/oauth-signing-key.pem
+ *   npx wrangler pages secret bulk /tmp/secret.json --project-name runany
+ *   rm /tmp/secret.json
+ *
+ * The tokens that were signed with the old key stop being accepted at once,
+ * because the key id of the old key is no longer published.
  */
 
 const keyCache = new Map();
