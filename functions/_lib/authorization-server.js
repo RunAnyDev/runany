@@ -83,6 +83,7 @@ export function authorizationServerMetadata() {
     // is exchanged for a token.
     agent_auth: {
       skill: SKILL_URI,
+      register_uri: REGISTRATION_ENDPOINT,
       identity_endpoint: IDENTITY_ENDPOINT,
       claim_endpoint: CLAIM_ENDPOINT,
       identity_types_supported: ['service_auth', 'anonymous'],

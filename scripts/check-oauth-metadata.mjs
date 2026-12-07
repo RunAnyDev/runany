@@ -270,6 +270,9 @@ if (!agentAuth || typeof agentAuth !== 'object') {
   if (agentAuth.skill !== SKILL_URI) {
     fail(`agent_auth: "skill" must be ${SKILL_URI}, got "${agentAuth.skill}"`);
   }
+  if (agentAuth.register_uri !== REGISTRATION_ENDPOINT) {
+    fail(`agent_auth: "register_uri" must be ${REGISTRATION_ENDPOINT}, got "${agentAuth.register_uri}"`);
+  }
   if (agentAuth.identity_endpoint !== IDENTITY_ENDPOINT) {
     fail(`agent_auth: "identity_endpoint" must be ${IDENTITY_ENDPOINT}, got "${agentAuth.identity_endpoint}"`);
   }

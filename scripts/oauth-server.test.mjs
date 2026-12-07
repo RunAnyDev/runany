@@ -84,6 +84,7 @@ describe('authorization server metadata', () => {
 
     assert.ok(metadata.agent_auth, 'the agent_auth block is missing');
     assert.equal(metadata.agent_auth.skill, 'https://runany.dev/auth.md');
+    assert.equal(metadata.agent_auth.register_uri, 'https://runany.dev/api/agent/oauth/register');
     assert.ok(metadata.agent_auth.identity_endpoint);
     assert.ok(metadata.agent_auth.claim_endpoint);
     assert.ok(metadata.agent_auth.identity_types_supported.length > 0);
