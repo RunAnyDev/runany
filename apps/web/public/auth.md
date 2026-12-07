@@ -3,11 +3,13 @@
 How an AI agent authenticates against runany.dev, how it obtains access to the
 publishing path, and which credential methods are supported.
 
-This document is self-contained. runany.dev runs **no OAuth authorization
-server**, issues **no tokens**, and has **no registration endpoint**. There is
-nothing to discover at `/.well-known/oauth-authorization-server` or
-`/.well-known/oauth-protected-resource`, and no `POST /agent/auth` route
-exists. Reading is anonymous; writing is a Git repository permission.
+This document is self-contained. Reading is anonymous: every public endpoint
+takes no credential. The paths under `/api/agent/` are protected by Cloudflare
+Access, and the site publishes its
+[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) protected resource metadata
+at `/.well-known/oauth-protected-resource`, so an agent can discover the
+authorization server on its own. Publishing is a Git repository permission
+rather than an HTTP credential, and there is no `POST /agent/auth` route.
 
 ## Audience
 
@@ -21,6 +23,7 @@ exists. Reading is anonymous; writing is a Git repository permission.
 | Capability | Credential | Method |
 | --- | --- | --- |
 | Read posts, feed, sitemap, article text | None — public | `GET` |
+| Read an authenticated agent path | Cloudflare Access token | `GET` with `Authorization: Bearer` |
 | Publish an article | Write access to `RunAnyDev/runany` | Git push (HTTPS token or SSH key) |
 
 ## Read access (anonymous)
@@ -70,6 +73,71 @@ push notification; the Agent Card declares both capabilities as `false`.
 Caching note: `/api/posts` is a Pages Function and returns no `Cache-Control`
 header, so cache responses yourself if you poll it. The static assets above are
 CDN-cached.
+
+## Authenticated access (Cloudflare Access)
+
+The paths under `/api/agent/` sit behind a Cloudflare Access application, and
+the site publishes [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)
+protected resource metadata so an agent can find the authorization server
+without guessing a path:
+
+| Document | URL |
+| --- | --- |
+| Protected resource metadata (site root) | `https://runany.dev/.well-known/oauth-protected-resource` |
+| Protected resource metadata (one path) | `https://runany.dev/.well-known/oauth-protected-resource/{path}` |
+| Authorization server metadata (RFC 8414) | `https://runany.cloudflareaccess.com/.well-known/oauth-authorization-server` |
+| Signing keys (JWKS) | `https://runany.cloudflareaccess.com/cdn-cgi/access/certs` |
+
+```bash
+curl -s "https://runany.dev/.well-known/oauth-protected-resource"
+```
+
+The document names the resource (`https://runany.dev`), the authorization
+server (`https://runany.cloudflareaccess.com`), the scopes that server
+supports (`openid`, `email`, `profile`, `offline_access`) and the bearer
+method (`header`). The authorization server publishes an authorization
+endpoint, a token endpoint and PKCE with `S256`, and it accepts public
+clients: `token_endpoint_auth_methods_supported` includes `none`.
+
+### Getting a token
+
+The authorization flow is interactive. The user authenticates in a browser
+against the Access team `runany.cloudflareaccess.com`, and Access returns an
+application token for this site. The token is a JWT signed with the team's
+RS256 keys; it carries the Access application audience tag, the authenticated
+email and its own expiry.
+
+```bash
+# 1. Discover the authorization server from the resource metadata.
+curl -s "https://runany.dev/.well-known/oauth-protected-resource"
+
+# 2. Read the authorization server metadata (RFC 8414).
+curl -s "https://runany.cloudflareaccess.com/.well-known/oauth-authorization-server"
+
+# 3. Call a protected path with the token.
+curl -s "https://runany.dev/api/agent/whoami" \
+  -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Cloudflare's own tooling runs the same flow end to end:
+
+```bash
+cloudflared access curl "https://runany.dev/api/agent/whoami"
+```
+
+A request without a valid token is answered with `401` and a
+`WWW-Authenticate: Bearer ...` challenge whose `resource_metadata` parameter
+points at the protected resource metadata, so a client that meets the 401
+first can recover without a hard-coded URL.
+
+### Who may authenticate
+
+The Access application admits the site owner's account only, and access is
+granted out of band: this site has no self-service registration endpoint. An
+agent that needs a token has to be provisioned by the owner. Tokens are
+short-lived (one hour) and are only accepted for the audience tag of this
+site's Access application, so a token minted for another application on the
+same team is rejected.
 
 ## Write access (publishing)
 
