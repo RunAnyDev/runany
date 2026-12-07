@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 /**
- * Validates the RFC 9728 protected resource metadata of runany.dev.
+ * Validates the OAuth metadata of runany.dev.
  *
  * The metadata is what an agent reads to learn that runany.dev accepts
  * tokens from Cloudflare Access, so a broken document sends agents to the
- * wrong authorization server or makes them give up. This script checks:
+ * wrong authorization server or makes them give up. Two documents are
+ * checked: the RFC 9728 protected resource metadata and the RFC 8414
+ * authorization server metadata that runany.dev relays at
+ * /.well-known/oauth-authorization-server and /.well-known/openid-configuration.
  *
- *   1. The document builds and carries the members RFC 9728 Section 3
- *      requires: "resource" and "authorization_servers".
+ * This script checks:
+ *
+ *   1. The protected resource document builds and carries the members
+ *      RFC 9728 Section 3 requires: "resource" and "authorization_servers".
  *   2. "resource" is an absolute https URL without a fragment, and the
  *      path-suffixed variants describe the resource they are published for.
  *   3. "authorization_servers" is a non-empty array of https issuer URLs.
@@ -19,6 +24,9 @@
  *      ("scopes_supported", "bearer_methods_supported", "jwks_uri").
  *   6. The well-known URIs this repo serves follow the RFC 9728 Section 3.1
  *      path rule.
+ *   7. The authorization server metadata carries the members RFC 8414
+ *      Section 2 requires, and it still agrees with the document the
+ *      authorization server publishes, so the relayed copy never drifts.
  *
  * Run with: node scripts/check-oauth-metadata.mjs
  * Offline (skip the network checks): node scripts/check-oauth-metadata.mjs --offline
@@ -34,6 +42,11 @@ import {
   PROTECTED_PATH_PREFIX,
 } from '../functions/_lib/protected-resource.js';
 import { APP_AUDIENCE, ISSUER, JWKS_URI, RESOURCE } from '../functions/_lib/access-tokens.js';
+import {
+  AS_METADATA_URL,
+  authorizationServerMetadata,
+  DISCOVERY_PATHS,
+} from '../functions/_lib/authorization-server.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, '..');
@@ -155,6 +168,21 @@ for (const route of functionRoutes) {
   }
 }
 
+// The discovery documents are Pages Functions too: they have no file
+// extension, so the asset server would answer them with the wrong media
+// type, and they relay the document of the authorization server.
+const discoveryRoutes = [
+  'functions/_lib/authorization-server.js',
+  'functions/.well-known/oauth-authorization-server.js',
+  'functions/.well-known/openid-configuration.js',
+];
+
+for (const route of discoveryRoutes) {
+  if (!existsSync(join(root, route))) {
+    fail(`${route}: missing. The discovery documents have to be Pages Functions so they can set their own content type and relay the authorization server metadata.`);
+  }
+}
+
 const openapiPath = join(root, 'apps/web/public/api/openapi.json');
 if (existsSync(openapiPath)) {
   try {
@@ -163,12 +191,129 @@ if (existsSync(openapiPath)) {
     if (!paths.some((entry) => entry.startsWith(`${AGENT_ROUTE}`))) {
       fail(`openapi.json: the protected endpoint ${AGENT_ROUTE} is not documented`);
     }
+    for (const discoveryPath of DISCOVERY_PATHS) {
+      if (!paths.includes(discoveryPath)) {
+        fail(`openapi.json: the discovery document ${discoveryPath} is not documented`);
+      }
+    }
   } catch (err) {
     fail(`openapi.json: invalid JSON (${err.message})`);
   }
 }
 
-// --- 4. The authorization server is real ------------------------------------
+// --- 5. The authorization server metadata this site publishes ---------------
+
+const asDocument = await authorizationServerMetadata({ live: false });
+
+if (typeof asDocument.issuer !== 'string' || !asDocument.issuer) {
+  fail('authorization server metadata: "issuer" is required (RFC 8414 Section 2)');
+} else if (asDocument.issuer !== ISSUER) {
+  fail(
+    `authorization server metadata: "issuer" must be the issuer of the tokens (${ISSUER}), got "${asDocument.issuer}"`,
+  );
+}
+
+for (const member of ['authorization_endpoint', 'token_endpoint', 'jwks_uri']) {
+  const value = asDocument[member];
+
+  if (typeof value !== 'string' || !value) {
+    fail(`authorization server metadata: "${member}" is required (RFC 8414 Section 2)`);
+    continue;
+  }
+
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    fail(`authorization server metadata: "${member}" (${value}) is not a valid URL`);
+    continue;
+  }
+
+  if (url.protocol !== 'https:') {
+    fail(`authorization server metadata: "${member}" must use https`);
+  }
+  if (url.hash) {
+    fail(`authorization server metadata: "${member}" must not have a fragment component`);
+  }
+}
+
+if (asDocument.jwks_uri !== JWKS_URI) {
+  fail(
+    `authorization server metadata: "jwks_uri" must be the key set of the authorization server (${JWKS_URI})`,
+  );
+}
+
+if (
+  !Array.isArray(asDocument.grant_types_supported) ||
+  !asDocument.grant_types_supported.includes('authorization_code')
+) {
+  fail('authorization server metadata: "grant_types_supported" must list "authorization_code"');
+}
+
+if (
+  !Array.isArray(asDocument.response_types_supported) ||
+  !asDocument.response_types_supported.includes('code')
+) {
+  fail('authorization server metadata: "response_types_supported" must list "code"');
+}
+
+if (
+  !Array.isArray(asDocument.code_challenge_methods_supported) ||
+  !asDocument.code_challenge_methods_supported.includes('S256')
+) {
+  fail('authorization server metadata: "code_challenge_methods_supported" must list "S256"');
+}
+
+// The relayed document is a copy of the document the authorization server
+// publishes. If the authorization server changes it, the copy has to change
+// with it, otherwise runany.dev points clients at endpoints that no longer
+// exist.
+async function checkAgreementWithAuthorizationServer() {
+  const response = await fetch(AS_METADATA_URL, { headers: { accept: 'application/json' } });
+
+  if (!response.ok) {
+    fail(`${AS_METADATA_URL}: authorization server metadata returned status ${response.status}`);
+    return;
+  }
+
+  let live;
+  try {
+    live = await response.json();
+  } catch (err) {
+    fail(`${AS_METADATA_URL}: authorization server metadata is not JSON (${err.message})`);
+    return;
+  }
+
+  for (const member of [
+    'issuer',
+    'authorization_endpoint',
+    'token_endpoint',
+    'revocation_endpoint',
+    'registration_endpoint',
+  ]) {
+    if (live[member] !== undefined && live[member] !== asDocument[member]) {
+      fail(
+        `authorization server metadata: the relayed "${member}" (${asDocument[member]}) no longer matches the authorization server (${live[member]})`,
+      );
+    }
+  }
+
+  for (const member of [
+    'response_types_supported',
+    'response_modes_supported',
+    'grant_types_supported',
+    'token_endpoint_auth_methods_supported',
+    'code_challenge_methods_supported',
+  ]) {
+    if (JSON.stringify(live[member]) !== JSON.stringify(asDocument[member])) {
+      fail(
+        `authorization server metadata: the relayed "${member}" no longer matches the authorization server`,
+      );
+    }
+  }
+}
+
+// --- 6. The authorization server is real ------------------------------------
 
 async function checkAuthorizationServer(server) {
   const url = new URL('/.well-known/oauth-authorization-server', server);
@@ -239,6 +384,12 @@ if (!OFFLINE) {
   }
 
   try {
+    await checkAgreementWithAuthorizationServer();
+  } catch (err) {
+    fail(`${AS_METADATA_URL}: authorization server metadata could not be read (${err.message})`);
+  }
+
+  try {
     await checkKeySet();
   } catch (err) {
     fail(`${JWKS_URI}: key set could not be read (${err.message})`);
@@ -254,12 +405,17 @@ if (!OFFLINE) {
   if (!authMd.includes('oauth-protected-resource')) {
     fail('auth.md: does not mention the OAuth protected resource metadata');
   }
+  for (const discoveryPath of DISCOVERY_PATHS) {
+    if (!authMd.includes(discoveryPath.replace('/.well-known/', ''))) {
+      fail(`auth.md: does not mention the discovery document ${discoveryPath}`);
+    }
+  }
 }
 
-// --- 5. Report -------------------------------------------------------------
+// --- 7. Report -------------------------------------------------------------
 
 if (errors.length > 0) {
-  console.error('OAuth protected resource metadata validation failed:\n');
+  console.error('OAuth metadata validation failed:\n');
   for (const error of errors) console.error(`  - ${error}`);
   process.exit(1);
 }
@@ -267,5 +423,6 @@ if (errors.length > 0) {
 console.log(
   `OAuth metadata OK: resource ${document.resource}, ` +
     `authorization server ${document.authorization_servers.join(', ')}, ` +
-    `metadata at ${RESOURCE}${METADATA_ROUTE}.`,
+    `protected resource metadata at ${RESOURCE}${METADATA_ROUTE}, ` +
+    `authorization server metadata at ${RESOURCE}${DISCOVERY_PATHS.join(', ')}.`,
 );

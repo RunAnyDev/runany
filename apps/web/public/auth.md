@@ -7,7 +7,10 @@ This document is self-contained. Reading is anonymous: every public endpoint
 takes no credential. The paths under `/api/agent/` are protected by Cloudflare
 Access, and the site publishes its
 [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) protected resource metadata
-at `/.well-known/oauth-protected-resource`, so an agent can discover the
+at `/.well-known/oauth-protected-resource`, together with the
+[RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) authorization server
+metadata at `/.well-known/oauth-authorization-server` and
+`/.well-known/openid-configuration`, so an agent can discover the
 authorization server on its own. Publishing is a Git repository permission
 rather than an HTTP credential, and there is no `POST /agent/auth` route.
 
@@ -79,25 +82,38 @@ CDN-cached.
 The paths under `/api/agent/` sit behind a Cloudflare Access application, and
 the site publishes [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)
 protected resource metadata so an agent can find the authorization server
-without guessing a path:
+without guessing a path. The authorization server metadata itself is published
+at the well-known URIs of this site, so a client that starts here finds the
+endpoints it needs without a hard-coded URL:
 
 | Document | URL |
 | --- | --- |
 | Protected resource metadata (site root) | `https://runany.dev/.well-known/oauth-protected-resource` |
 | Protected resource metadata (one path) | `https://runany.dev/.well-known/oauth-protected-resource/{path}` |
-| Authorization server metadata (RFC 8414) | `https://runany.cloudflareaccess.com/.well-known/oauth-authorization-server` |
+| Authorization server metadata (RFC 8414) | `https://runany.dev/.well-known/oauth-authorization-server` |
+| OpenID Connect discovery metadata | `https://runany.dev/.well-known/openid-configuration` |
+| Authorization server metadata (issuer origin) | `https://runany.cloudflareaccess.com/.well-known/oauth-authorization-server` |
 | Signing keys (JWKS) | `https://runany.cloudflareaccess.com/cdn-cgi/access/certs` |
+
+The two documents on this site relay the document of the Cloudflare Access
+team that issues the tokens, so the issuer, the endpoints, the grants and the
+PKCE support they report are the ones that are really in use. The issuer is
+`https://runany.cloudflareaccess.com`, which is the value carried in the `iss`
+claim of every token, and the endpoints live on that team domain.
 
 ```bash
 curl -s "https://runany.dev/.well-known/oauth-protected-resource"
 ```
 
-The document names the resource (`https://runany.dev`), the authorization
-server (`https://runany.cloudflareaccess.com`), the scopes that server
-supports (`openid`, `email`, `profile`, `offline_access`) and the bearer
-method (`header`). The authorization server publishes an authorization
-endpoint, a token endpoint and PKCE with `S256`, and it accepts public
-clients: `token_endpoint_auth_methods_supported` includes `none`.
+The protected resource document names the resource (`https://runany.dev`),
+the authorization server (`https://runany.cloudflareaccess.com`), the scopes
+that server supports (`openid`, `email`, `profile`, `offline_access`) and the
+bearer method (`header`). The authorization server metadata names the
+authorization endpoint, the token endpoint, the key set, the revocation
+endpoint and the registration endpoint for dynamic client registration, the
+grants it accepts (`authorization_code`, `refresh_token`) and the response
+types (`code`). It supports PKCE with `S256`, and it accepts public clients:
+`token_endpoint_auth_methods_supported` includes `none`.
 
 ### Getting a token
 
@@ -107,17 +123,39 @@ application token for this site. The token is a JWT signed with the team's
 RS256 keys; it carries the Access application audience tag, the authenticated
 email and its own expiry.
 
+An OAuth client registers itself at the registration endpoint that the
+authorization server metadata names, so no client credential has to be handed
+out in advance:
+
 ```bash
 # 1. Discover the authorization server from the resource metadata.
 curl -s "https://runany.dev/.well-known/oauth-protected-resource"
 
 # 2. Read the authorization server metadata (RFC 8414).
-curl -s "https://runany.cloudflareaccess.com/.well-known/oauth-authorization-server"
+curl -s "https://runany.dev/.well-known/oauth-authorization-server"
 
-# 3. Call a protected path with the token.
+# 3. Register a public client (RFC 7591) at the registration endpoint that
+#    the metadata names.
+curl -s -X POST "https://runany.cloudflareaccess.com/cdn-cgi/access/oauth/registration" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "redirect_uris": ["http://localhost:8400/callback"],
+    "token_endpoint_auth_method": "none",
+    "grant_types": ["authorization_code"],
+    "response_types": ["code"],
+    "resource": "https://runany.dev"
+  }'
+
+# 4. Call a protected path with the token.
 curl -s "https://runany.dev/api/agent/whoami" \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
+
+The authorization request carries the client identifier, the redirect URI, a
+PKCE code challenge with `S256` and the resource. The user signs in at the
+Access team domain, and the token endpoint exchanges the returned code for an
+access token and a refresh token. Cloudflare documents the whole flow at
+[Authenticate coding agents](https://developers.cloudflare.com/cloudflare-one/access-controls/authenticate-agents/).
 
 Cloudflare's own tooling runs the same flow end to end:
 
@@ -133,11 +171,14 @@ first can recover without a hard-coded URL.
 ### Who may authenticate
 
 The Access application admits the site owner's account only, and access is
-granted out of band: this site has no self-service registration endpoint. An
-agent that needs a token has to be provisioned by the owner. Tokens are
-short-lived (one hour) and are only accepted for the audience tag of this
-site's Access application, so a token minted for another application on the
-same team is rejected.
+granted out of band: this site has no self-service registration endpoint for
+users. An agent that needs a token has to be provisioned by the owner.
+Registering an OAuth client is not the same thing: a client registers itself
+at the authorization server, but the identity behind the flow still has to be
+admitted by the policy of the Access application. Tokens are short-lived (one
+hour) and are only accepted for the audience tag of this site's Access
+application, so a token minted for another application on the same team is
+rejected.
 
 ## Write access (publishing)
 
