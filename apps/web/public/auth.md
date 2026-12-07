@@ -36,6 +36,8 @@ Every read endpoint is public. Send no `Authorization` header.
 | `https://runany.dev/sitemap.xml` | `GET` | Sitemap index. |
 | `https://runany.dev/llms.txt` | `GET` | Curated index for LLM retrieval. |
 | `https://runany.dev/llms-full.txt` | `GET` | Full-text corpus for LLM retrieval. |
+| `https://runany.dev/.well-known/agent-card.json` | `GET` | A2A Agent Card: the agent's identity, capabilities and skills. |
+| `https://runany.dev/a2a/v1` | `POST` | A2A JSON-RPC 1.0 endpoint. Searches and lists the article archive. |
 | `https://runany.dev/blog/{slug}/` | `GET` | Full article HTML. Slugs are lowercase and hyphenated. |
 
 Each post object carries `title`, `description`, `pubDate`, `slug`, `category`,
@@ -46,6 +48,24 @@ bare array.
 ```bash
 curl "https://runany.dev/api/posts?limit=2&category=dev-tools"
 ```
+
+### A2A endpoint
+
+`https://runany.dev/a2a/v1` speaks the A2A JSON-RPC binding, protocol version
+`1.0`. It is anonymous too: send no `Authorization` header. Discover it
+through the Agent Card at `/.well-known/agent-card.json`, which names the
+skills the endpoint implements.
+
+```bash
+curl -s "https://runany.dev/a2a/v1" \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"user","parts":[{"text":"articles about self-hosting n8n"}]}}}'
+```
+
+The endpoint implements `SendMessage` (keyword search, recent posts, posts by
+tag or category, and a single article by slug). It answers with a direct
+Message rather than a task, so there is no task to poll, no streaming and no
+push notification; the Agent Card declares both capabilities as `false`.
 
 Caching note: `/api/posts` is a Pages Function and returns no `Cache-Control`
 header, so cache responses yourself if you poll it. The static assets above are
