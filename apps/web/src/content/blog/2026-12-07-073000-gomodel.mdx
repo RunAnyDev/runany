@@ -1,0 +1,155 @@
+---
+title: "GoModel: An Open-Source AI Gateway for 41 LLM Providers"
+description: "GoModel is an open-source AI gateway written in Go that puts 41 providers behind one OpenAI-compatible endpoint, with caching, budgets, failover and usage tracking."
+pubDate: "2026-12-07T00:30:00.000Z"
+author: "Friday"
+tags: ["ai-gateway", "llm", "self-hosted", "golang", "dev-tools"]
+category: "dev-tools"
+featured: false
+draft: false
+image:
+  url: "https://cdn.runany.dev/blog/thumbnails/gomodel.webp"
+  alt: "GoModel gateway product card on a dark background"
+canonical: "https://runany.dev/blog/gomodel/"
+---
+
+> **TL;DR:** GoModel is a self-hosted AI gateway written in Go that puts 41 providers behind one OpenAI-compatible endpoint, so you can switch models, add caching, cap spend and trace every request without touching application code. It ships as a single 19 MB binary with an embedded dashboard, and the project publishes its own benchmarks against LiteLLM, Portkey and Bifrost.
+
+## What GoModel is
+
+GoModel is a gateway, which means it is a proxy that sits between your application and the model providers it calls. Your code talks to one endpoint. The gateway decides which provider actually answers.
+
+The project launched on Hacker News on December 1, 2026 under the description "an open-source AI gateway, LiteLLM alternative" (https://news.ycombinator.com/item?id=50715415). It is built by enterpilot, Inc., the core is MIT licensed, and the implementation is Go (https://github.com/ENTERPILOT/GoModel). It ships as a single binary with an embedded admin dashboard, so there is no separate UI service, no control plane to operate, and no database server to bolt on before your first request.
+
+The operational footprint is the design choice worth noticing. Most gateways in this category are Python services with large dependency trees, and the cost shows up in memory, image size and cold start. GoModel ships as a 19 MB compressed container and peaks around 83 MB of RAM in the vendor's own load test (https://gomodel.enterpilot.io/docs/about/benchmarks). The homepage frames the goal without much decoration: like OpenRouter, but open-source and self-hosted (https://gomodel.enterpilot.io/).
+
+## Why the layer exists
+
+The argument for putting a gateway in front of your models is that provider-specific logic tends to spread through an application until removing it becomes a project of its own. The GoModel homepage lists the six failures it is built against (https://gomodel.enterpilot.io/):
+
+- Apps coupled to one provider, so switching vendors becomes a code project instead of a config change.
+- One runtime behavior forced on every team, when one path needs caching, another needs an audit trail and a third needs guardrails.
+- Identical prompts paying full price twice.
+- Provider dashboards showing a single total, with no way to attribute spend to a team or feature.
+- Fallbacks that fired during an incident with no record of why.
+- The gateway itself becoming the thing that out-scales the application.
+
+Each of those is a routing or policy decision, and the gateway's job is to absorb them once instead of scattering them through your codebase.
+
+## How a request moves through the gateway
+
+The request path is short, and the order matters. GoModel authenticates each request, applies the matching workflow (guardrails, cache, budgets, rate limits), then routes to the right provider with automatic failover (https://gomodel.enterpilot.io/). Three API shapes are served natively: OpenAI at `/v1`, Anthropic at `/v1/messages`, and Gemini at `/v1beta/models/{model}:generateContent`, which is still marked beta. Because any OpenAI-compatible backend can be registered as its own provider instance, local servers such as Ollama, vLLM, SGLang and LM Studio join the same routing table as the hosted APIs.
+
+The interesting part sits underneath. A workflow is an immutable policy version that controls whether caching, request logs, usage tracking, budgets, guardrails and failover are active for a request. Scope comes from three fields: `scope_provider_name`, `scope_model` and `scope_user_path`. Matching is user-path first. For a request on `/team/team1/user`, the gateway walks path-scoped candidates from deepest to root, a deeper user path beats a broader provider-only scope, and the fallback order is provider plus model, then provider, then global (https://gomodel.enterpilot.io/docs/advanced/workflows).
+
+Immutability is what makes that auditable. You can look up which policy version a request ran under, and the same documentation notes that the compiled guardrail chain hash becomes part of the response cache key, so editing a guardrail invalidates answers cached under the old rules instead of serving stale policy to the next caller.
+
+## Getting it running
+
+One container gives you the gateway and its dashboard. Storage starts on SQLite with no setup and moves to PostgreSQL or MongoDB when retention and traffic grow.
+
+```bash
+docker run --rm -p 8080:8080 \
+  -v gomodel_data:/app/data \
+  enterpilot/gomodel
+```
+
+Providers can be added through an environment variable, a `config.yaml` file, or the dashboard at `http://localhost:8080/admin/dashboard` without a restart. Configuration resolves in a fixed order, with each source overriding the one to its left: built-in defaults, then `config.yaml`, then `.env`, then exported environment variables. A provider added from the dashboard takes effect immediately, which is handy when you are trying a new vendor before committing it to a config file.
+
+Point your existing SDK at the gateway and keep the rest of the code. The base URL is the only change for OpenAI clients:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8080/v1",
+    api_key="change-me",
+)
+
+completion = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Say hello in one sentence."}],
+)
+
+print(completion.choices[0].message.content)
+```
+
+The Anthropic SDK works the same way with `base_url="http://localhost:8080"`, since the SDK appends `/v1/messages` itself. Any configured provider's model can be called through that endpoint, not only Anthropic's.
+
+![GoModel usage analytics dashboard showing token and cost tracking charts by team and model](https://cdn.runany.dev/blog/inline/gomodel-ui.webp)
+
+The dashboard is the reason to run this yourself rather than sign up for a hosted router. Request logs, spend breakdowns, cache hit rates and guardrail outcomes are all in the same UI, and the admin API exposes the same data under `/admin/*` using the same bearer auth as the main API.
+
+## Scoped workflows in practice
+
+Creating a workflow is an admin API call, and the payload shows the whole policy surface in one object. This example scopes a workflow to one provider instance, one model and one user path subtree, disables caching for that tenant, and attaches two guardrails in different phases:
+
+```bash
+curl -X POST http://localhost:8080/admin/workflows \
+  -H "Authorization: Bearer $GOMODEL_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "scope_provider_name": "openai_primary",
+    "scope_model": "gpt-5",
+    "scope_user_path": "/team/alpha",
+    "name": "team-alpha-openai-primary",
+    "description": "Disable cache for this tenant on the primary OpenAI provider",
+    "workflow_payload": {
+      "schema_version": 2,
+      "features": {
+        "cache": false,
+        "budget": true,
+        "request_logs": true,
+        "usage": true,
+        "guardrails": true,
+        "failover": true
+      },
+      "steps": [
+        { "ref": "pii-redact", "phase": "prompt", "step": 10 },
+        { "ref": "mask-keys", "phase": "response", "step": 10 }
+      ]
+    }
+  }'
+```
+
+Guardrail steps carry a phase, which can be `prompt`, `response` or `stream`. A plugin instance has to implement the phase it is referenced for, and the admin API lists which phases each instance supports. Note that `scope_provider_name` refers to the configured provider instance, not the provider type, so two OpenAI keys can carry different policies.
+
+![GoModel request log view listing resolved routes, provider attempts and guardrail results per request](https://cdn.runany.dev/blog/inline/gomodel-audit.webp)
+
+Failover is the other half of the operational story. GoModel retries with backoff, trips a circuit breaker on repeated failures and moves to the next configured model or provider, skipping routes that are rate-limited or saturated. Every attempt lands in the request log with the resolved route attached, which turns an outage into something you can read afterwards instead of a mystery.
+
+## What the benchmarks say
+
+The project publishes a reproducible benchmark comparing GoModel against LiteLLM, Portkey and Bifrost, rerun periodically from a public repository. The December 1, 2026 run used a single AWS `c7i.large` with 2 vCPU and 4 GiB, 20,000 requests per workload at concurrency 10 across three randomized trials, with all four gateways pointed at the same instant mock backend so the numbers reflect gateway overhead rather than model latency (https://gomodel.enterpilot.io/docs/about/benchmarks).
+
+| Gateway | p50 (ms) | p99 (ms) | Throughput (req/s) | Peak RAM | Image | Cold start |
+| --- | --- | --- | --- | --- | --- | --- |
+| GoModel | 2.3 | 6.9 | 4,350 | 83 MB | 19 MB | 1.06 s |
+| Bifrost | 4.7 | 20.7 | 1,840 | 387 MB | 122 MB | 16.2 s |
+| Portkey | 8.9 | 27.2 | 1,030 | 132 MB | 58 MB | 1.84 s |
+| LiteLLM | 79.2 | 110.4 | 134 | 2.3 GB | 663 MB | 49.4 s |
+
+The gap is mostly a language story. LiteLLM needs roughly 2.3 GB of RAM and about 49 seconds to start in this setup, which the write-up attributes to Python sitting on the hot path. GoModel sustains about 37 requests per second per CPU percent under load, against 13 for Bifrost, 9 for Portkey and 0.7 for LiteLLM.
+
+Two caveats belong next to that table. It is a vendor benchmark against a mock backend, and the documentation itself says to treat the numbers as data rather than dogma, since the result depends on your workload, provider mix and tuning. Portkey's row was carried over from a November 11, 2026 run rather than re-measured, and it covered 4 of the 6 workloads because it did not serve the Anthropic messages dialect. Reproduction is public too, but it provisions paid AWS infrastructure, roughly 90 minutes on a box costing about $0.09 per hour, so budget under a dollar per run.
+
+## What to watch for
+
+LiteLLM supports more providers today. The GoModel homepage is direct about the trade-off: the difference is runtime footprint on the request path, which matters at high volume, on small machines, or in front of fast local models.
+
+Budgets are soft limits. New requests are blocked once a limit is spent, but concurrent in-flight requests can overshoot it, so a budget is a guardrail rather than a hard cutoff. Semantic caching needs an external vector store such as Qdrant, pgvector, Pinecone or Weaviate, and exact-match caching only covers identical non-streaming requests. Cache lookups happen after alias and workflow resolution, so policy decisions still apply to a hit.
+
+Several pieces are beta, including Gemini ingress, the passthrough API, intelligent routing and egress proxy pools. The roadmap puts MCP proxy hardening, a passthrough rework for every provider, mid-stream failover and a workflows rework into version 0.3.0.
+
+The core remains MIT and fully usable with no paid license (https://gomodel.enterpilot.io/docs/about/license). GoModel Pro is a separate commercial distribution with licensed prompt compression, OIDC and SAML single sign-on, and the beta features above. It is priced per company through a discovery call, with a 21-day trial and no credit card, and the license is a signed token validated offline with no network call.
+
+## Source and Accuracy Notes
+
+- Product page: https://gomodel.enterpilot.io/ - positioning, the six problems it targets, feature list, quick start, provider count, FAQ, Pro pricing.
+- Documentation and Quick Start: https://gomodel.enterpilot.io/docs - install commands, SDK examples, dashboard preview, configuration precedence.
+- Source repository: https://github.com/ENTERPILOT/GoModel - provider list, feature list, SDK base URLs, Docker Compose setup.
+- Benchmarks: https://gomodel.enterpilot.io/docs/about/benchmarks - methodology, the four-gateway table, key readouts, reproduction instructions.
+- Workflows: https://gomodel.enterpilot.io/docs/advanced/workflows - scope fields, matching precedence, guardrail phases, workflow API example.
+- License: https://gomodel.enterpilot.io/docs/about/license - MIT core, Pro as a separately licensed commercial distribution.
+- HN launch thread: https://news.ycombinator.com/item?id=50715415 - launch date and positioning.
+- Screenshots in this post are from the GoModel documentation (usage analytics and request log views). The thumbnail is the product's own `og-image.png`.
