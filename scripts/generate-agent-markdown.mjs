@@ -152,9 +152,33 @@ const extractMeta = (tree) => {
     title: meta.title || meta['og:title'] || '',
     description: meta.description || meta['og:description'] || '',
     image: meta.image || meta['og:image'] || '',
+    // The whole map is kept so that the frontmatter can be built from any
+    // meta tag the page carries, not only from the three picked above.
+    meta,
     jsonLd,
   };
 };
+
+/**
+ * The search discovery block that goes into the frontmatter.
+ *
+ * The site runs Cloudflare's Search for Agents, which publishes a search
+ * endpoint at /.well-known/search. Cloudflare advertises that endpoint by
+ * adding <meta name="agent:..."> tags to the HTML it serves, but that
+ * happens at the edge: the tags are not part of the built HTML, so a
+ * generator that reads the build output cannot find them.
+ *
+ * A client that asks for Markdown therefore has to be told about the
+ * endpoint in the Markdown itself, which is what this block does. The
+ * values match the ones Cloudflare injects into the HTML, so both
+ * representations advertise the same endpoint.
+ *
+ * The endpoint keeps the literal {query} placeholder that agents replace
+ * with their URL-encoded query.
+ */
+const AGENT_DOCUMENTATION = 'https://developers.cloudflare.com/ai-search/how-to/search-for-agents/';
+const AGENT_INSTRUCTIONS =
+  'Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.';
 
 /** Escape a YAML scalar so the frontmatter always parses. */
 const yamlString = (value) => {
@@ -166,11 +190,44 @@ const yamlString = (value) => {
   return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 };
 
-const buildFrontmatter = ({ title, description, image }) => {
+/** Quote a scalar for the agent block, where the value is always a string. */
+const yamlQuoted = (value) => `"${String(value ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+/** The origin of a URL, or an empty string when the URL cannot be parsed. */
+const originOf = (url) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Build the agent block of the frontmatter.
+ *
+ * The site origin is taken from the page's own og:url, so the endpoint
+ * always points at the domain the page is served from.
+ */
+const buildAgentBlock = (meta) => {
+  const origin = originOf(meta['og:url'] || '');
+
+  if (!origin) return [];
+
+  return [
+    'agent:',
+    `  instructions: ${yamlQuoted(AGENT_INSTRUCTIONS)}`,
+    `  endpoint: ${yamlQuoted(`${origin}/.well-known/search?q={query}`)}`,
+    `  method: "GET"`,
+    `  documentation: ${yamlQuoted(AGENT_DOCUMENTATION)}`,
+  ];
+};
+
+const buildFrontmatter = (meta) => {
   const lines = ['---'];
-  if (title) lines.push(`title: ${yamlString(title)}`);
-  if (description) lines.push(`description: ${yamlString(description)}`);
-  if (image) lines.push(`image: ${yamlString(image)}`);
+  if (meta.title) lines.push(`title: ${yamlString(meta.title)}`);
+  if (meta.description) lines.push(`description: ${yamlString(meta.description)}`);
+  if (meta.image) lines.push(`image: ${yamlString(meta.image)}`);
+  lines.push(...buildAgentBlock(meta.meta));
   lines.push('---');
   return lines.join('\n');
 };
