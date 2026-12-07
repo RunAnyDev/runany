@@ -4,15 +4,18 @@ How an AI agent authenticates against runany.dev, how it obtains access to the
 publishing path, and which credential methods are supported.
 
 This document is self-contained. Reading is anonymous: every public endpoint
-takes no credential. The paths under `/api/agent/` are protected by Cloudflare
-Access, and the site publishes its
+takes no credential. The paths under `/api/agent/` are protected by the
+authorization server of this site, which issues its own access tokens and
+publishes the
 [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) protected resource metadata
 at `/.well-known/oauth-protected-resource`, together with the
 [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) authorization server
 metadata at `/.well-known/oauth-authorization-server` and
 `/.well-known/openid-configuration`, so an agent can discover the
-authorization server on its own. Publishing is a Git repository permission
-rather than an HTTP credential, and there is no `POST /agent/auth` route.
+authorization server on its own. Cloudflare Access is the identity provider
+behind it: the user signs in there, and the token the agent ends up with is
+issued by runany.dev. Publishing is a Git repository permission rather than an
+HTTP credential, and there is no `POST /agent/auth` route.
 
 ## Audience
 
@@ -26,7 +29,7 @@ rather than an HTTP credential, and there is no `POST /agent/auth` route.
 | Capability | Credential | Method |
 | --- | --- | --- |
 | Read posts, feed, sitemap, article text | None — public | `GET` |
-| Read an authenticated agent path | Cloudflare Access token | `GET` with `Authorization: Bearer` |
+| Read an authenticated agent path | Access token of runany.dev | `GET` with `Authorization: Bearer` |
 | Publish an article | Write access to `RunAnyDev/runany` | Git push (HTTPS token or SSH key) |
 
 ## Read access (anonymous)
@@ -77,55 +80,37 @@ Caching note: `/api/posts` is a Pages Function and returns no `Cache-Control`
 header, so cache responses yourself if you poll it. The static assets above are
 CDN-cached.
 
-## Authenticated access (Cloudflare Access)
+## Authenticated access (the authorization server of this site)
 
-The paths under `/api/agent/` sit behind a Cloudflare Access application, and
-the site publishes [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)
-protected resource metadata so an agent can find the authorization server
-without guessing a path. The authorization server metadata itself is published
-at the well-known URIs of this site, so a client that starts here finds the
-endpoints it needs without a hard-coded URL:
+runany.dev is its own OAuth 2.0 authorization server. It issues the access
+tokens that the paths under `/api/agent/` accept, and it publishes the
+metadata that tells a client where to get them. Cloudflare Access is the
+identity provider behind it: the user signs in against the Access team of
+this site, and the authorization server turns that authenticated session
+into a token of its own.
 
 | Document | URL |
 | --- | --- |
-| Protected resource metadata (site root) | `https://runany.dev/.well-known/oauth-protected-resource` |
+| Protected resource metadata (RFC 9728) | `https://runany.dev/.well-known/oauth-protected-resource` |
 | Protected resource metadata (one path) | `https://runany.dev/.well-known/oauth-protected-resource/{path}` |
 | Authorization server metadata (RFC 8414) | `https://runany.dev/.well-known/oauth-authorization-server` |
 | OpenID Connect discovery metadata | `https://runany.dev/.well-known/openid-configuration` |
-| Authorization server metadata (issuer origin) | `https://runany.cloudflareaccess.com/.well-known/oauth-authorization-server` |
-| Signing keys (JWKS) | `https://runany.cloudflareaccess.com/cdn-cgi/access/certs` |
+| Signing keys (JWKS) | `https://runany.dev/.well-known/jwks.json` |
 
-The two documents on this site relay the document of the Cloudflare Access
-team that issues the tokens, so the issuer, the endpoints, the grants and the
-PKCE support they report are the ones that are really in use. The issuer is
-`https://runany.cloudflareaccess.com`, which is the value carried in the `iss`
-claim of every token, and the endpoints live on that team domain.
-
-```bash
-curl -s "https://runany.dev/.well-known/oauth-protected-resource"
-```
-
-The protected resource document names the resource (`https://runany.dev`),
-the authorization server (`https://runany.cloudflareaccess.com`), the scopes
-that server supports (`openid`, `email`, `profile`, `offline_access`) and the
-bearer method (`header`). The authorization server metadata names the
-authorization endpoint, the token endpoint, the key set, the revocation
-endpoint and the registration endpoint for dynamic client registration, the
-grants it accepts (`authorization_code`, `refresh_token`) and the response
-types (`code`). It supports PKCE with `S256`, and it accepts public clients:
-`token_endpoint_auth_methods_supported` includes `none`.
+The authorization server metadata names the issuer (`https://runany.dev`),
+the authorization endpoint, the token endpoint, the key set, the
+registration endpoint for dynamic client registration, the revocation
+endpoint and the user information endpoint. It lists the grants the token
+endpoint accepts (`authorization_code`, `refresh_token` and the two grants of
+the registration profile below), the response types (`code`) and PKCE with
+`S256`. Public clients are accepted: `token_endpoint_auth_methods_supported`
+includes `none`.
 
 ### Getting a token
 
-The authorization flow is interactive. The user authenticates in a browser
-against the Access team `runany.cloudflareaccess.com`, and Access returns an
-application token for this site. The token is a JWT signed with the team's
-RS256 keys; it carries the Access application audience tag, the authenticated
-email and its own expiry.
-
-An OAuth client registers itself at the registration endpoint that the
-authorization server metadata names, so no client credential has to be handed
-out in advance:
+The flow is the standard OAuth 2.0 authorization code flow with PKCE. The
+user authenticates in a browser, the agent ends up with a bearer token, and
+the token carries the identity of that user.
 
 ```bash
 # 1. Discover the authorization server from the resource metadata.
@@ -134,51 +119,94 @@ curl -s "https://runany.dev/.well-known/oauth-protected-resource"
 # 2. Read the authorization server metadata (RFC 8414).
 curl -s "https://runany.dev/.well-known/oauth-authorization-server"
 
-# 3. Register a public client (RFC 7591) at the registration endpoint that
-#    the metadata names.
-curl -s -X POST "https://runany.cloudflareaccess.com/cdn-cgi/access/oauth/registration" \
+# 3. Register a client (RFC 7591). The registration endpoint is the one
+#    that the metadata names.
+curl -s -X POST "https://runany.dev/api/agent/oauth/register" \
   -H "Content-Type: application/json" \
   -d '{
+    "client_name": "my agent",
     "redirect_uris": ["http://localhost:8400/callback"],
-    "token_endpoint_auth_method": "none",
-    "grant_types": ["authorization_code"],
+    "grant_types": ["authorization_code", "refresh_token"],
     "response_types": ["code"],
-    "resource": "https://runany.dev"
+    "token_endpoint_auth_method": "none"
   }'
 
-# 4. Call a protected path with the token.
+# 4. Send the user to the authorization endpoint with the client
+#    identifier, the redirect URI and a PKCE challenge.
+#    https://runany.dev/api/agent/oauth/authorize
+#      ?response_type=code
+#      &client_id=<client_id>
+#      &redirect_uri=http://localhost:8400/callback
+#      &code_challenge=<challenge>
+#      &code_challenge_method=S256
+#      &state=<state>
+#
+# 5. Exchange the code for a token.
+curl -s -X POST "https://runany.dev/api/agent/oauth/token" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=authorization_code" \
+  -d "code=<code>" \
+  -d "code_verifier=<verifier>" \
+  -d "client_id=<client_id>" \
+  -d "redirect_uri=http://localhost:8400/callback"
+
+# 6. Call a protected path with the token.
 curl -s "https://runany.dev/api/agent/whoami" \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
-The authorization request carries the client identifier, the redirect URI, a
-PKCE code challenge with `S256` and the resource. The user signs in at the
-Access team domain, and the token endpoint exchanges the returned code for an
-access token and a refresh token. Cloudflare documents the whole flow at
-[Authenticate coding agents](https://developers.cloudflare.com/cloudflare-one/access-controls/authenticate-agents/).
-
-Cloudflare's own tooling runs the same flow end to end:
-
-```bash
-cloudflared access curl "https://runany.dev/api/agent/whoami"
-```
+The token is a JWT signed with the RS256 key of the site. Its `iss` claim is
+`https://runany.dev` and its `aud` claim is the resource it was issued for,
+so a client can verify it against the key set at
+`https://runany.dev/.well-known/jwks.json` without calling back.
 
 A request without a valid token is answered with `401` and a
 `WWW-Authenticate: Bearer ...` challenge whose `resource_metadata` parameter
 points at the protected resource metadata, so a client that meets the 401
 first can recover without a hard-coded URL.
 
+### The registration profile of auth.md
+
+The authorization server also implements the agent registration profile that
+[auth.md](https://github.com/workos/auth.md) describes. It is the flow an
+agent uses when it has no session of its own and a user has to take ownership
+of it:
+
+```bash
+# 1. Start a registration. The answer carries the claim token and, for a
+#    registration that names the user, the materials of the ceremony.
+curl -s -X POST "https://runany.dev/api/agent/oauth/identity" \
+  -H "Content-Type: application/json" \
+  -d '{"type": "service_auth", "login_hint": "user@example.com"}'
+
+# 2. Hand the verification URI to the user. The user signs in there, and
+#    the registration is bound to that identity.
+#
+# 3. Poll the token endpoint until the user confirmed.
+curl -s -X POST "https://runany.dev/api/agent/oauth/token" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=urn:workos:agent-auth:grant-type:claim" \
+  -d "claim_token=<claim_token>"
+```
+
+While the user has not confirmed, the token endpoint answers with
+`authorization_pending`. When the registration is claimed, the answer is the
+usual token response plus an `identity_assertion`, a signed statement about
+the user. That assertion can be exchanged for further access tokens with the
+grant `urn:ietf:params:oauth:grant-type:jwt-bearer`.
+
 ### Who may authenticate
 
-The Access application admits the site owner's account only, and access is
+The identity provider admits the site owner's account only, and access is
 granted out of band: this site has no self-service registration endpoint for
-users. An agent that needs a token has to be provisioned by the owner.
-Registering an OAuth client is not the same thing: a client registers itself
-at the authorization server, but the identity behind the flow still has to be
-admitted by the policy of the Access application. Tokens are short-lived (one
-hour) and are only accepted for the audience tag of this site's Access
-application, so a token minted for another application on the same team is
-rejected.
+users. Registering an OAuth client is not the same thing — a client
+registers itself at the registration endpoint — but the identity behind the
+flow still has to be admitted by the policy of the Access application.
+
+Access tokens are short-lived (one hour) and are only accepted for the
+resource they were issued for, so a token minted for another site is
+rejected. A token can be revoked at the revocation endpoint
+(`https://runany.dev/api/agent/oauth/revoke`).
 
 ## Write access (publishing)
 

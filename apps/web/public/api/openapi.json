@@ -178,8 +178,8 @@
     "/.well-known/oauth-authorization-server": {
       "get": {
         "operationId": "getAuthorizationServerMetadata",
-        "summary": "Get the authorization server metadata (RFC 8414).",
-        "description": "Relays the authorization server metadata of the Cloudflare Access team that issues the tokens of this site, so a client that starts at runany.dev learns the issuer, the authorization endpoint, the token endpoint, the key set and the PKCE support without hard-coding them.",
+        "summary": "Get the OAuth 2.0 authorization server metadata.",
+        "description": "RFC 8414 metadata of the authorization server of this site: the issuer, the authorization endpoint, the token endpoint, the key set that signs the tokens, the supported grants and response types, the registration endpoint for dynamic client registration, and the agent_auth block of the agent registration profile in auth.md. Cloudflare Access is the identity provider behind it: the user signs in against the Access team of this site.",
         "responses": {
           "200": {
             "description": "The authorization server metadata.",
@@ -197,11 +197,11 @@
     "/.well-known/openid-configuration": {
       "get": {
         "operationId": "getOpenIdConfiguration",
-        "summary": "Get the OpenID Connect discovery document.",
-        "description": "Serves the same authorization server metadata as /.well-known/oauth-authorization-server at the OpenID Connect discovery well-known URI. This site issues bearer tokens rather than ID tokens, so the document carries the OAuth 2.0 authorization server metadata only.",
+        "summary": "Get the OpenID Connect discovery metadata.",
+        "description": "The same authorization server metadata, published at the well-known URI of OpenID Connect Discovery 1.0 for clients that look for an OpenID Connect provider. The authorization server issues ID tokens for requests that ask for the \"openid\" scope and has a user information endpoint.",
         "responses": {
           "200": {
-            "description": "The discovery document.",
+            "description": "The discovery metadata.",
             "content": {
               "application/json": {
                 "schema": {
@@ -255,18 +255,18 @@
         }
       }
     },
-    "/.well-known/oauth-authorization-server": {
+    "/.well-known/jwks.json": {
       "get": {
-        "operationId": "getAuthorizationServerMetadata",
-        "summary": "Get the OAuth 2.0 authorization server metadata.",
-        "description": "RFC 8414 metadata of the Cloudflare Access team that issues the tokens of this site: the issuer, the authorization endpoint, the token endpoint, the key set that signs the tokens, the supported grants and response types, and the registration endpoint for dynamic client registration. The document is relayed from the authorization server, so it always reports the endpoints that are in use.",
+        "operationId": "getJsonWebKeySet",
+        "summary": "Get the key set that signs the tokens.",
+        "description": "The JSON Web Key Set of the authorization server. A client uses it to verify the signature of an access token, an ID token or an identity assertion without calling back.",
         "responses": {
           "200": {
-            "description": "The authorization server metadata.",
+            "description": "The key set.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthorizationServerMetadata"
+                  "$ref": "#/components/schemas/JsonWebKeySet"
                 }
               }
             }
@@ -274,18 +274,244 @@
         }
       }
     },
-    "/.well-known/openid-configuration": {
+    "/api/agent/oauth/authorize": {
       "get": {
-        "operationId": "getOpenIdConfiguration",
-        "summary": "Get the OpenID Connect discovery metadata.",
-        "description": "The same authorization server metadata that /.well-known/oauth-authorization-server serves, published at the well-known URI of OpenID Connect Discovery 1.0 for clients that look for an OpenID Connect provider. This site is an OAuth 2.0 authorization server that issues bearer tokens rather than ID tokens.",
+        "operationId": "getAuthorizationRequest",
+        "summary": "Start an authorization request.",
+        "description": "The interactive endpoint of the authorization server. The path sits behind the Cloudflare Access application of this site, so the user signs in there first. The function then answers with a redirect that carries an authorization code. The same endpoint completes a claim of the agent registration profile.",
+        "parameters": [
+          {
+            "name": "response_type",
+            "in": "query",
+            "required": true,
+            "description": "The response type. Only \"code\" is supported.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": true,
+            "description": "The identifier of the registered client.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "required": true,
+            "description": "The redirect URI of the client. It has to be registered for the client.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "required": true,
+            "description": "The PKCE code challenge of the client.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "required": true,
+            "description": "The code challenge method. Only \"S256\" is supported.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": true,
+            "description": "The scopes the client asks for.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "description": "The state of the client. It is sent back unchanged.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource",
+            "in": "query",
+            "required": true,
+            "description": "The resource the token is issued for.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "The discovery metadata.",
+            "description": "The request was refused. The body names the error.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthorizationServerMetadata"
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "302": {
+            "description": "The authorization code, or an error, back to the redirect URI of the client.",
+            "headers": {
+              "Location": {
+                "description": "The redirect URI of the client with the code or the error in the query.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/oauth/token": {
+      "post": {
+        "operationId": "postTokenRequest",
+        "summary": "Exchange a grant for a token.",
+        "description": "The token endpoint of the authorization server. It accepts the authorization code grant with PKCE, the refresh token grant, the claim grant of the agent registration profile and the JWT bearer grant that exchanges an identity assertion.",
+        "responses": {
+          "200": {
+            "description": "The token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthTokenResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/oauth/register": {
+      "post": {
+        "operationId": "postClientRegistration",
+        "summary": "Register a client.",
+        "description": "Dynamic client registration of RFC 7591. An agent registers itself here and gets a client identifier, and with it a client secret when it asks for a confidential one.",
+        "responses": {
+          "201": {
+            "description": "The client was registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClient"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The registration was refused. The body names the error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/oauth/identity": {
+      "post": {
+        "operationId": "postIdentityRegistration",
+        "summary": "Start a registration of the agent registration profile.",
+        "description": "Starts the registration of an agent that wants to act for a user. The answer carries the claim token and, for a registration that names the user, the materials of the claim ceremony.",
+        "responses": {
+          "200": {
+            "description": "The registration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthRegistration"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/oauth/claim": {
+      "get": {
+        "operationId": "getClaimStatus",
+        "summary": "Read the status of a registration.",
+        "description": "Answers whether the user has confirmed the registration yet.",
+        "responses": {
+          "200": {
+            "description": "The status of the registration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClaimStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postClaim",
+        "summary": "Start the claim ceremony of a registration.",
+        "description": "Answers with the materials of the ceremony: the code and the verification URI that the user signs in at.",
+        "responses": {
+          "200": {
+            "description": "The claim attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClaimAttempt"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/oauth/revoke": {
+      "post": {
+        "operationId": "postRevocation",
+        "summary": "Revoke a token.",
+        "description": "Token revocation of RFC 7009. A revoked token is refused by the protected paths.",
+        "responses": {
+          "200": {
+            "description": "The token was revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/oauth/userinfo": {
+      "get": {
+        "operationId": "getUserInfo",
+        "summary": "Get the identity behind an access token.",
+        "description": "The user information endpoint of OpenID Connect Core Section 5.3. The caller sends the access token it got from the token endpoint.",
+        "responses": {
+          "200": {
+            "description": "The identity behind the token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
                 }
               }
             }
@@ -304,82 +530,6 @@
       }
     },
     "schemas": {
-      "AuthorizationServerMetadata": {
-        "type": "object",
-        "required": [
-          "issuer",
-          "authorization_endpoint",
-          "token_endpoint",
-          "jwks_uri",
-          "response_types_supported",
-          "grant_types_supported"
-        ],
-        "properties": {
-          "issuer": {
-            "type": "string",
-            "description": "Issuer identifier of the authorization server. It is the value carried in the iss claim of every issued token."
-          },
-          "authorization_endpoint": {
-            "type": "string",
-            "description": "URL of the authorization endpoint."
-          },
-          "token_endpoint": {
-            "type": "string",
-            "description": "URL of the token endpoint."
-          },
-          "jwks_uri": {
-            "type": "string",
-            "description": "URL of the JSON Web Key Set that signs the tokens."
-          },
-          "response_types_supported": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Response types the authorization endpoint supports."
-          },
-          "response_modes_supported": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Response modes the authorization endpoint supports."
-          },
-          "grant_types_supported": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Grant types the token endpoint supports."
-          },
-          "token_endpoint_auth_methods_supported": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Client authentication methods the token endpoint supports. The value \"none\" allows public clients."
-          },
-          "revocation_endpoint": {
-            "type": "string",
-            "description": "URL of the revocation endpoint."
-          },
-          "registration_endpoint": {
-            "type": "string",
-            "description": "URL of the dynamic client registration endpoint (RFC 7591)."
-          },
-          "code_challenge_methods_supported": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "PKCE code challenge methods the authorization endpoint supports."
-          },
-          "service_documentation": {
-            "type": "string",
-            "description": "Documentation of the authorization server."
-          }
-        }
-      },
       "AuthorizationServerMetadata": {
         "type": "object",
         "required": [
@@ -441,6 +591,31 @@
           "service_documentation": {
             "type": "string",
             "description": "Documentation of the authorization server."
+          },
+          "agent_auth": {
+            "type": "object",
+            "description": "The agent registration profile of auth.md: where an agent registers itself and where it completes a claim.",
+            "properties": {
+              "skill": {
+                "type": "string",
+                "description": "URL of the agent registration and authentication document."
+              },
+              "identity_endpoint": {
+                "type": "string",
+                "description": "Where an agent starts a registration."
+              },
+              "claim_endpoint": {
+                "type": "string",
+                "description": "Where an agent completes the claim ceremony of a registration."
+              },
+              "identity_types_supported": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The registration methods the authorization server accepts."
+              }
+            }
           }
         }
       },
@@ -682,6 +857,264 @@
           },
           "error": {
             "type": "string"
+          }
+        }
+      },
+      "JsonWebKeySet": {
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kty",
+                "kid"
+              ],
+              "properties": {
+                "kty": {
+                  "type": "string",
+                  "description": "The type of the key. \"RSA\" for this site."
+                },
+                "kid": {
+                  "type": "string",
+                  "description": "The identifier of the key."
+                },
+                "alg": {
+                  "type": "string",
+                  "description": "The algorithm of the key. \"RS256\" for this site."
+                },
+                "use": {
+                  "type": "string",
+                  "description": "The use of the key. \"sig\" for this site."
+                },
+                "n": {
+                  "type": "string",
+                  "description": "The modulus of the key."
+                },
+                "e": {
+                  "type": "string",
+                  "description": "The exponent of the key."
+                }
+              }
+            },
+            "description": "The keys that sign the tokens of the authorization server."
+          }
+        }
+      },
+      "OAuthTokenResponse": {
+        "type": "object",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "The access token."
+          },
+          "token_type": {
+            "type": "string",
+            "description": "The type of the token. \"Bearer\" for this site."
+          },
+          "expires_in": {
+            "type": "integer",
+            "description": "The lifetime of the access token, in seconds."
+          },
+          "refresh_token": {
+            "type": "string",
+            "description": "The refresh token, when the client asked for one."
+          },
+          "id_token": {
+            "type": "string",
+            "description": "The ID token, when the client asked for the \"openid\" scope."
+          },
+          "identity_assertion": {
+            "type": "string",
+            "description": "The signed statement about the user, after a registration was claimed."
+          },
+          "scope": {
+            "type": "string",
+            "description": "The scopes the token was issued for."
+          },
+          "resource": {
+            "type": "string",
+            "description": "The resource the token was issued for."
+          }
+        }
+      },
+      "OAuthClient": {
+        "type": "object",
+        "required": [
+          "client_id",
+          "redirect_uris"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The identifier of the client."
+          },
+          "client_id_issued_at": {
+            "type": "integer",
+            "description": "The time the client was registered, in seconds since the epoch."
+          },
+          "client_secret": {
+            "type": "string",
+            "description": "The secret of a confidential client. It is returned once."
+          },
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The redirect URIs of the client."
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The grants the client may use."
+          },
+          "response_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The response types the client may ask for."
+          },
+          "token_endpoint_auth_method": {
+            "type": "string",
+            "description": "How the client authenticates at the token endpoint."
+          },
+          "scope": {
+            "type": "string",
+            "description": "The scopes the client asks for."
+          },
+          "client_name": {
+            "type": "string",
+            "description": "The name of the client."
+          }
+        }
+      },
+      "OAuthRegistration": {
+        "type": "object",
+        "required": [
+          "registration_id",
+          "claim_token"
+        ],
+        "properties": {
+          "registration_id": {
+            "type": "string",
+            "description": "The identifier of the registration."
+          },
+          "registration_type": {
+            "type": "string",
+            "description": "The registration method that was used."
+          },
+          "claim_url": {
+            "type": "string",
+            "description": "Where the claim ceremony of the registration happens."
+          },
+          "claim_token": {
+            "type": "string",
+            "description": "The token of the claim ceremony. It is returned once."
+          },
+          "claim_token_expires": {
+            "type": "string",
+            "description": "The time the claim token expires."
+          },
+          "post_claim_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The scopes the token of the registration carries."
+          }
+        }
+      },
+      "OAuthClaimAttempt": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "registration_id": {
+            "type": "string",
+            "description": "The identifier of the registration."
+          },
+          "claim_attempt_id": {
+            "type": "string",
+            "description": "The identifier of the claim attempt."
+          },
+          "status": {
+            "type": "string",
+            "description": "The status of the ceremony."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "The time the registration expires."
+          },
+          "claim_attempt": {
+            "type": "object",
+            "properties": {
+              "user_code": {
+                "type": "string",
+                "description": "The code the user confirms."
+              },
+              "expires_in": {
+                "type": "integer",
+                "description": "The lifetime of the code, in seconds."
+              },
+              "verification_uri": {
+                "type": "string",
+                "description": "Where the user signs in to confirm the code."
+              },
+              "interval": {
+                "type": "integer",
+                "description": "The seconds the agent waits between two polls."
+              }
+            }
+          }
+        }
+      },
+      "OAuthClaimStatus": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "The status of the registration. \"pending\" or \"claimed\"."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "The time the registration expires."
+          }
+        }
+      },
+      "UserInfo": {
+        "type": "object",
+        "required": [
+          "sub"
+        ],
+        "properties": {
+          "sub": {
+            "type": "string",
+            "description": "The identifier of the user."
+          },
+          "email": {
+            "type": "string",
+            "description": "The email address of the user."
+          },
+          "email_verified": {
+            "type": "boolean",
+            "description": "Whether the email address was verified. The identity provider verified it."
           }
         }
       }

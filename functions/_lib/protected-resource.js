@@ -16,22 +16,27 @@
  * validator in scripts/check-oauth-metadata.mjs can check the exact bytes
  * that are served.
  *
- * Cloudflare Access is the authorization server. It publishes its own
- * authorization server metadata (RFC 8414) at
- * https://runany.cloudflareaccess.com/.well-known/oauth-authorization-server
- * and its own protected resource metadata for the paths it protects. The
- * fields it uses ("team_domain", "authentication_methods") are kept here so a
- * client that already understands that document finds the same information
- * here.
+ * runany.dev is its own authorization server: it issues the tokens that
+ * the protected paths accept, and it publishes the authorization server
+ * metadata of RFC 8414 at
+ * https://runany.dev/.well-known/oauth-authorization-server
+ *
+ * Cloudflare Access is the identity provider behind that authorization
+ * server. The user signs in against the Access team of this site, and the
+ * authorization server turns the authenticated session into a token of its
+ * own. The fields that describe that setup ("team_domain",
+ * "authentication_methods") are kept here so a client that already
+ * understands them finds the same information.
  */
 
-import { APP_AUDIENCE, ISSUER, JWKS_URI, RESOURCE, SCOPES_SUPPORTED, TEAM_DOMAIN } from './access-tokens.js';
+import { APP_AUDIENCE, TEAM_DOMAIN } from './access-tokens.js';
+import { ISSUER, JWKS_URI, ORIGIN, RESOURCE, SCOPES_SUPPORTED } from './oauth-config.js';
 
-/** Path prefix that Cloudflare Access protects with an application token. */
+/** Path prefix that the authorization server protects with a bearer token. */
 export const PROTECTED_PATH_PREFIX = '/api/agent';
 
 /**
- * Whether a path is behind the Access application.
+ * Whether a path is behind the authorization server.
  *
  * @param {string} path path of the resource, for example "/api/agent/whoami"
  */
@@ -46,7 +51,7 @@ export function isProtectedPath(path) {
  *   for the site root resource.
  */
 export function protectedResourceMetadata(path = '') {
-  const resource = path ? `${RESOURCE}${path}` : RESOURCE;
+  const resource = path ? `${ORIGIN}${path}` : ORIGIN;
   const protectedResource = isProtectedPath(path);
 
   const document = {
@@ -56,7 +61,7 @@ export function protectedResourceMetadata(path = '') {
     bearer_methods_supported: ['header'],
     jwks_uri: JWKS_URI,
     resource_name: path ? `runany.dev ${path}` : 'runany.dev',
-    resource_documentation: `${RESOURCE}/auth.md`,
+    resource_documentation: `${ORIGIN}/auth.md`,
     team_domain: TEAM_DOMAIN,
     protected: protectedResource,
     authentication_methods: [
@@ -64,7 +69,7 @@ export function protectedResourceMetadata(path = '') {
         name: 'oauth',
         description:
           'Obtain an access token from the authorization server using an OAuth 2.0 flow and include it as a bearer token in the request. The user authenticates interactively during the authorization flow.',
-        documentation: 'https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/application-token/',
+        documentation: 'https://developers.cloudflare.com/cloudflare-one/access-controls/authenticate-agents/',
       },
       {
         name: 'cloudflared',

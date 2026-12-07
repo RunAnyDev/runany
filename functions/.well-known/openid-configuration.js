@@ -6,11 +6,9 @@
  * provider find the same document that RFC 8414 clients find at
  * /.well-known/oauth-authorization-server.
  *
- * The document carries the OAuth 2.0 authorization server metadata of the
- * Cloudflare Access team of this site. This site is an OAuth 2.0
- * authorization server that issues bearer tokens rather than ID tokens, so
- * there are no ID token members to add; the authorization server metadata is
- * the part of an OpenID Connect discovery document that is always there.
+ * The authorization server of this site issues ID tokens for requests that
+ * ask for the "openid" scope, and it has a user information endpoint, so
+ * the OpenID Connect members of the document are there.
  */
 
 import { authorizationServerResponse } from '../_lib/authorization-server.js';

@@ -1,5 +1,5 @@
 /**
- * Authorization server metadata for runany.dev.
+ * Authorization server metadata of runany.dev.
  *
  * RFC 8414 ("OAuth 2.0 Authorization Server Metadata") lets a client learn
  * how to authenticate without hard-coded endpoints: the issuer, the
@@ -9,126 +9,85 @@
  *   https://runany.dev/.well-known/oauth-authorization-server   (RFC 8414)
  *   https://runany.dev/.well-known/openid-configuration          (OIDC Discovery)
  *
- * Cloudflare Access is the authorization server of this site: it issues the
- * application tokens that gate the protected paths and it publishes its own
- * metadata at
+ * runany.dev is the authorization server of this site. It issues the access
+ * tokens that the protected paths under /api/agent accept, and it
+ * publishes the metadata of RFC 8414 that tells a client where to get
+ * them:
  *
- *   https://runany.cloudflareaccess.com/.well-known/oauth-authorization-server
+ *   https://runany.dev/.well-known/oauth-authorization-server
+ *   https://runany.dev/.well-known/openid-configuration
  *
- * This module relays that document, so an agent that starts at runany.dev
- * finds the same endpoints, grants and PKCE support that the authorization
- * server itself reports. The relayed document is fetched live and cached; the
- * snapshot below is the fallback that keeps the endpoint answering when
- * Cloudflare cannot be reached.
+ * Cloudflare Access is the identity provider behind it. The user signs in
+ * against the Access team of this site, and the authorization server
+ * exchanges that authenticated session for a token of its own.
  *
- * The relayed document keeps the issuer of the authorization server
- * (https://runany.cloudflareaccess.com) and not the origin that serves it.
- * That issuer is the one carried in the "iss" claim of every issued token,
- * and a client that compares the two — the mix-up protection RFC 8414
- * Section 6.3 asks for — has to find them equal.
- *
- * The OpenID Connect path carries the same document. Cloudflare publishes the
- * same way for its own team domain, where the OpenID Connect discovery
- * document is a subset of the authorization server metadata. This site is an
- * OAuth 2.0 authorization server that issues bearer tokens rather than ID
- * tokens, so it publishes the OAuth metadata at both URIs.
+ * The document carries an "agent_auth" block, the profile of agent
+ * registration that auth.md describes. It points at the endpoints a client
+ * registers at, starts a registration at, and completes a claim at.
  *
  * Nothing in this file is a secret: it holds public endpoints only.
  */
 
-import { ISSUER, JWKS_URI } from './access-tokens.js';
+import {
+  AS_METADATA_URL,
+  AUTHORIZATION_ENDPOINT,
+  CLAIM_ENDPOINT,
+  DISCOVERY_PATHS,
+  IDENTITY_ENDPOINT,
+  ISSUER,
+  JWKS_URI,
+  REGISTRATION_ENDPOINT,
+  REVOCATION_ENDPOINT,
+  SCOPES_SUPPORTED,
+  SKILL_URI,
+  TOKEN_ENDPOINT,
+  USERINFO_ENDPOINT,
+} from './oauth-config.js';
 
-/** Well-known URI where the authorization server publishes its own metadata. */
-export const AS_METADATA_URL = `${ISSUER}/.well-known/oauth-authorization-server`;
+/** The grant of the claim ceremony of the agent registration profile. */
+const CLAIM_GRANT = 'urn:workos:agent-auth:grant-type:claim';
 
-/** The well-known URIs on runany.dev that serve the document. */
-export const DISCOVERY_PATHS = [
-  '/.well-known/oauth-authorization-server',
-  '/.well-known/openid-configuration',
-];
-
-/**
- * Snapshot of the authorization server metadata.
- *
- * This is the document Cloudflare Access publishes at AS_METADATA_URL, with
- * the key set added — the authorization server metadata does not carry a
- * "jwks_uri" member, while the OpenID Connect discovery document of the same
- * server does. The snapshot is the fallback when the live document cannot be
- * fetched, so it has to carry the same values as the live one.
- */
-const SNAPSHOT = {
-  issuer: ISSUER,
-  authorization_endpoint: `${ISSUER}/cdn-cgi/access/oauth/authorization`,
-  token_endpoint: `${ISSUER}/cdn-cgi/access/oauth/token`,
-  jwks_uri: JWKS_URI,
-  response_types_supported: ['code'],
-  response_modes_supported: ['query'],
-  grant_types_supported: ['authorization_code', 'refresh_token'],
-  token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'none'],
-  revocation_endpoint: `${ISSUER}/cdn-cgi/access/oauth/revoke`,
-  registration_endpoint: `${ISSUER}/cdn-cgi/access/oauth/registration`,
-  code_challenge_methods_supported: ['S256'],
-  service_documentation:
-    'https://developers.cloudflare.com/cloudflare-one/access-controls/authenticate-agents/',
-};
-
-/** How long a fetched document is reused before it is fetched again. */
-const CACHE_TTL_MS = 60 * 60 * 1000;
-
-/** How long the fallback is used after a failed fetch before trying again. */
-const FAILURE_TTL_MS = 60 * 1000;
-
-let cache = null;
+/** The grant that exchanges an identity assertion for an access token. */
+const ASSERTION_GRANT = 'urn:ietf:params:oauth:grant-type:jwt-bearer';
 
 /**
- * The metadata document, as a plain object.
- *
- * @param {{live?: boolean}} [options] `live` (default true) fetches the
- *   document from the authorization server. With `live: false` the snapshot
- *   is returned, which is what the offline checks use.
+ * The authorization server metadata document.
  */
-export async function authorizationServerMetadata(options = {}) {
-  const live = options.live !== false;
+export function authorizationServerMetadata() {
+  return {
+    issuer: ISSUER,
+    authorization_endpoint: AUTHORIZATION_ENDPOINT,
+    token_endpoint: TOKEN_ENDPOINT,
+    jwks_uri: JWKS_URI,
+    registration_endpoint: REGISTRATION_ENDPOINT,
+    revocation_endpoint: REVOCATION_ENDPOINT,
+    userinfo_endpoint: USERINFO_ENDPOINT,
+    response_types_supported: ['code'],
+    response_modes_supported: ['query'],
+    grant_types_supported: [
+      'authorization_code',
+      'refresh_token',
+      CLAIM_GRANT,
+      ASSERTION_GRANT,
+    ],
+    token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+    code_challenge_methods_supported: ['S256'],
+    scopes_supported: SCOPES_SUPPORTED,
+    subject_types_supported: ['public'],
+    id_token_signing_alg_values_supported: ['RS256'],
+    claims_supported: ['sub', 'email', 'email_verified', 'aud', 'exp', 'iat', 'nbf', 'scope', 'client_id'],
+    service_documentation: SKILL_URI,
 
-  if (!live) {
-    return { ...SNAPSHOT };
-  }
-
-  const now = Date.now();
-  if (cache) {
-    const ttl = cache.fallback ? FAILURE_TTL_MS : CACHE_TTL_MS;
-    if (now - cache.fetchedAt < ttl) return { ...cache.document };
-  }
-
-  try {
-    const response = await fetch(AS_METADATA_URL, { headers: { accept: 'application/json' } });
-    if (!response.ok) throw new Error(`status ${response.status}`);
-
-    const document = await response.json();
-
-    // RFC 8414 Section 6.3: the issuer identifier of the metadata has to be
-    // the issuer of the tokens. A document that names another issuer is not
-    // relayed, because a client would then send its credentials somewhere
-    // else than where the tokens are accepted.
-    if (document.issuer !== ISSUER) {
-      throw new Error(`unexpected issuer "${document.issuer}"`);
-    }
-
-    const merged = {
-      ...document,
-      jwks_uri: JWKS_URI,
-      service_documentation: SNAPSHOT.service_documentation,
-    };
-
-    cache = { fetchedAt: now, document: merged, fallback: false };
-    return { ...merged };
-  } catch {
-    // The fallback keeps the well-known URI answering. The document it
-    // carries is the verified one, so a client still reaches the same
-    // authorization server.
-    cache = { fetchedAt: now, document: { ...SNAPSHOT }, fallback: true };
-    return { ...SNAPSHOT };
-  }
+    // The profile of agent registration of auth.md. The agent registers
+    // itself, a user claims the registration by signing in, and the claim
+    // is exchanged for a token.
+    agent_auth: {
+      skill: SKILL_URI,
+      identity_endpoint: IDENTITY_ENDPOINT,
+      claim_endpoint: CLAIM_ENDPOINT,
+      identity_types_supported: ['service_auth', 'anonymous'],
+    },
+  };
 }
 
 /**
@@ -136,9 +95,7 @@ export async function authorizationServerMetadata(options = {}) {
  *
  * @param {Request} request incoming request
  */
-export async function authorizationServerResponse(request) {
-  const document = await authorizationServerMetadata();
-
+export function authorizationServerResponse(request) {
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'public, max-age=300, stale-while-revalidate=86400',
@@ -149,7 +106,20 @@ export async function authorizationServerResponse(request) {
     return new Response(null, { status: 200, headers });
   }
 
-  return new Response(`${JSON.stringify(document, null, 2)}\n`, { status: 200, headers });
+  return new Response(`${JSON.stringify(authorizationServerMetadata(), null, 2)}\n`, { status: 200, headers });
 }
 
-export { ISSUER, JWKS_URI, SNAPSHOT };
+export {
+  AS_METADATA_URL,
+  AUTHORIZATION_ENDPOINT,
+  CLAIM_ENDPOINT,
+  DISCOVERY_PATHS,
+  IDENTITY_ENDPOINT,
+  ISSUER,
+  JWKS_URI,
+  REGISTRATION_ENDPOINT,
+  REVOCATION_ENDPOINT,
+  SKILL_URI,
+  TOKEN_ENDPOINT,
+  USERINFO_ENDPOINT,
+};
