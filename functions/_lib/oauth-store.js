@@ -324,6 +324,18 @@ export async function refreshClaim(env, claimToken, userCode) {
 }
 
 /**
+ * Remove the claims that nobody confirmed and that are past their lifetime.
+ *
+ * @param {object} env bindings of the Pages project
+ */
+export async function pruneClaims(env) {
+  await database(env)
+    .prepare('DELETE FROM oauth_claims WHERE expires_at < ?')
+    .bind(Math.floor(Date.now() / 1000))
+    .run();
+}
+
+/**
  * Remove the codes and tokens that are past their lifetime.
  *
  * @param {object} env bindings of the Pages project

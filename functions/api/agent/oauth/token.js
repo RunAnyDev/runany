@@ -25,7 +25,7 @@ import {
   sha256Hex,
 } from '../../../_lib/oauth-store.js';
 import { ACCESS_TOKEN_TTL, ISSUER, RESOURCE } from '../../../_lib/oauth-config.js';
-import { issueAccessToken, issueIdToken, issueIdentityAssertion } from '../../../_lib/oauth-tokens.js';
+import { issueAccessToken, issueIdToken, issueIdentityAssertion, isSiteResource } from '../../../_lib/oauth-tokens.js';
 import { verifyJwt } from '../../../_lib/oauth-keys.js';
 import { error, json, readBody } from '../../../_lib/http.js';
 
@@ -195,6 +195,10 @@ export async function onRequest({ request, env }) {
     }
 
     const resource = body.resource || RESOURCE;
+    if (!isSiteResource(resource)) {
+      return error('invalid_target', 'The requested resource does not belong to this site');
+    }
+
     const { token, expiresAt } = await issueAccessToken(env, {
       subject: verified.payload.sub,
       email: verified.payload.email,

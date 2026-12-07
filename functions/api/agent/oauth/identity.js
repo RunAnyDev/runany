@@ -17,7 +17,7 @@
  * not of the agent.
  */
 
-import { randomToken, randomUserCode, saveClaim } from '../../../_lib/oauth-store.js';
+import { pruneClaims, randomToken, randomUserCode, saveClaim } from '../../../_lib/oauth-store.js';
 import { AUTHORIZATION_ENDPOINT, CLAIM_ENDPOINT, CLAIM_TTL, RESOURCE, SCOPES_SUPPORTED } from '../../../_lib/oauth-config.js';
 import { error, json, readBody } from '../../../_lib/http.js';
 
@@ -36,6 +36,10 @@ export async function onRequest({ request, env }) {
   if (type === 'service_auth' && typeof body.login_hint === 'string' && body.login_hint && !body.login_hint.includes('@')) {
     return error('invalid_request', 'The login hint has to be an email address');
   }
+
+  // The claims of earlier registrations that nobody confirmed are removed,
+  // so the table does not grow without bound.
+  await pruneClaims(env);
 
   const claimToken = randomToken(32);
   const userCode = randomUserCode();
