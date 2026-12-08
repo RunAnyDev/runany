@@ -21,7 +21,7 @@
 - MCP endpoint URL, exactly: `https://runany.dev/mcp`.
 - The endpoint lives at `functions/mcp/index.js` and the card at `functions/mcp/server-card.js`. `functions/mcp.js` must **not** exist: when a project has both `/functions/foo.js` and `/functions/foo/index.js`, Pages routes the path to the `index.js` one.
 - The card must satisfy the scanner's **two** shapes, because the scanner accepts either: `{ name, version, endpoint }` and `{ serverInfo: { name, version }, endpoint }`. Both require a top-level `endpoint`.
-- The card must carry the official SEP-2127 members (`$schema`, `name`, `version`, `description`, `title`, `websiteUrl`, `repository`, `icons`, `remotes[]`) **and** the scanner's `serverInfo`, `endpoint` and `capabilities`. The official schema declares no `additionalProperties: false`, so one document satisfies both.
+- The card must carry the official SEP-2127 members (`$schema`, `name`, `version`, `description`, `title`, `websiteUrl`, `repository`, `icons`, `remotes[]`) **and** the scanner's `serverInfo`, `endpoint`, `url`, `transport` and `capabilities`. The official schema declares no `additionalProperties: false`, so one document satisfies both.
 - The card is generated from the shared config module. There is no hand-edited card data file.
 - The MCP endpoint is **anonymous and read-only**, matching `/a2a/v1` and the policy documented in `/auth.md`. It is not under the `/api/agent` protected prefix and requires no bearer token.
 - The server mints **no** session id: an inbound `Mcp-Session-Id` header is ignored and none is echoed.
@@ -873,6 +873,11 @@ export function buildServerCard() {
     // The shape the scanner accepts.
     serverInfo: { name: MCP_NAME, version: MCP_VERSION },
     endpoint: MCP_ENDPOINT,
+    // The transport, in the shape the isitagentready.com scanner reads it.
+    // The schema puts the transport in remotes[] above; this member repeats
+    // it for consumers that read the older card shape.
+    transport: { type: 'streamable-http', url: MCP_ENDPOINT },
+    url: MCP_ENDPOINT,
     capabilities: SERVER_CAPABILITIES,
   };
 }
@@ -1985,7 +1990,7 @@ function corsHeaders() {
 
 Run: `node --test scripts/mcp-server.test.mjs`
 
-Expected: PASS, 33 tests.
+Expected: PASS, 34 tests.
 
 - [ ] **Step 5: Lint and commit**
 
@@ -2190,7 +2195,7 @@ export async function onRequest({ request }) {
 
 Run: `node --test scripts/mcp-server.test.mjs`
 
-Expected: PASS, 37 tests.
+Expected: PASS, 38 tests.
 
 - [ ] **Step 6: Lint and commit**
 

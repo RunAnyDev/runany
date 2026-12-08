@@ -168,6 +168,8 @@ The `runany://posts` payload is bounded on purpose. The archive holds 1880 artic
   ],
   "serverInfo": { "name": "runany.dev/archive", "version": "1.0.0" },
   "endpoint": "https://runany.dev/mcp",
+  "url": "https://runany.dev/mcp",
+  "transport": { "type": "streamable-http", "url": "https://runany.dev/mcp" },
   "capabilities": {
     "tools": { "listChanged": false },
     "resources": { "subscribe": false, "listChanged": false },
@@ -180,6 +182,7 @@ The `runany://posts` payload is bounded on purpose. The archive holds 1880 artic
 - `description` is within the schema's 100-character limit.
 - `serverInfo` and `version` equal the values the server reports at runtime.
 - `capabilities` is the same object the server returns from `server/discover` and `initialize`, so it lists exactly the capability categories the server implements: tools, resources and prompts.
+- `endpoint`, `url` and `transport` repeat the transport endpoint for the two card shapes that predate the final schema. `remotes[]` carries the transport for the schema itself; the other three members are additive, and the schema permits extra properties.
 - The card lists capability *categories*, not the individual primitives. SEP-2127 deliberately omits tool, resource and prompt definitions from the card, because a static manifest cannot represent a server whose primitives vary by identity or configuration; they are enumerated at runtime through `tools/list`, `resources/list` and `prompts/list`.
 
 ### 5.1 Response headers
