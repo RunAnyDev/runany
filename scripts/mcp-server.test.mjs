@@ -88,6 +88,74 @@ function stubEnv() {
 
 const REQUEST_URL = 'https://runany.dev/mcp';
 
+import {
+  MCP_DESCRIPTION,
+  MCP_ENDPOINT,
+  MCP_NAME,
+  MCP_TITLE,
+  MCP_VERSION,
+  MODERN_PROTOCOL_VERSION,
+  SERVER_CARD_PATH,
+  SERVER_CARD_WELL_KNOWN_PATH,
+  SUPPORTED_PROTOCOL_VERSIONS,
+  buildServerCard,
+} from '../functions/_lib/mcp-config.js';
+
+describe('server card', () => {
+  it('names the server in reverse DNS form', () => {
+    assert.match(MCP_NAME, /^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/);
+    assert.equal(MCP_NAME, 'runany.dev/archive');
+  });
+
+  it('keeps the description within the schema limit', () => {
+    assert.ok(MCP_DESCRIPTION.length <= 100, `description is ${MCP_DESCRIPTION.length} characters`);
+  });
+
+  it('declares exactly the three supported protocol versions', () => {
+    assert.deepEqual(SUPPORTED_PROTOCOL_VERSIONS, ['2026-07-28', '2025-11-25', '2025-06-18']);
+    assert.equal(MODERN_PROTOCOL_VERSION, '2026-07-28');
+  });
+
+  it('points at the MCP endpoint on the site origin', () => {
+    assert.equal(MCP_ENDPOINT, 'https://runany.dev/mcp');
+  });
+
+  it('publishes the card at both locations', () => {
+    assert.equal(SERVER_CARD_PATH, '/mcp/server-card');
+    assert.equal(SERVER_CARD_WELL_KNOWN_PATH, '/.well-known/mcp/server-card.json');
+  });
+
+  it('carries the members the SEP-2127 schema requires', () => {
+    const card = buildServerCard();
+
+    assert.equal(card.$schema, 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json');
+    assert.equal(card.name, MCP_NAME);
+    assert.equal(card.version, MCP_VERSION);
+    assert.ok(card.description.length > 0);
+    assert.equal(card.remotes[0].type, 'streamable-http');
+    assert.equal(card.remotes[0].url, MCP_ENDPOINT);
+    assert.deepEqual(card.remotes[0].supportedProtocolVersions, SUPPORTED_PROTOCOL_VERSIONS);
+  });
+
+  it('satisfies both shapes the scanner accepts', () => {
+    const card = buildServerCard();
+
+    assert.equal(typeof card.name, 'string');
+    assert.equal(typeof card.version, 'string');
+    assert.equal(typeof card.endpoint, 'string');
+    assert.equal(typeof card.serverInfo.name, 'string');
+    assert.equal(typeof card.serverInfo.version, 'string');
+  });
+
+  it('lists the capability categories the server implements', () => {
+    const card = buildServerCard();
+
+    assert.ok(card.capabilities.tools);
+    assert.ok(card.capabilities.resources);
+    assert.ok(card.capabilities.prompts);
+  });
+});
+
 describe('archive helpers', () => {
   it('drops words that carry no signal', () => {
     assert.deepEqual(tokenize('How do I run n8n with Docker?'), ['run', 'n8n', 'docker']);
