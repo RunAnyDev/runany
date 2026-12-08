@@ -47,6 +47,9 @@ Every read endpoint is public. Send no `Authorization` header.
 | `https://runany.dev/llms-full.txt` | `GET` | Full-text corpus for LLM retrieval. |
 | `https://runany.dev/.well-known/agent-card.json` | `GET` | A2A Agent Card: the agent's identity, capabilities and skills. |
 | `https://runany.dev/a2a/v1` | `POST` | A2A JSON-RPC 1.0 endpoint. Searches and lists the article archive. |
+| `https://runany.dev/mcp` | `POST` | MCP server over the Streamable HTTP transport. Searches and lists the article archive. |
+| `https://runany.dev/mcp/server-card` | `GET` | MCP Server Card, at the location SEP-2127 reserves. |
+| `https://runany.dev/.well-known/mcp/server-card.json` | `GET` | The same MCP Server Card, at the well-known path. |
 | `https://runany.dev/blog/{slug}/` | `GET` | Full article HTML. Slugs are lowercase and hyphenated. |
 
 Each post object carries `title`, `description`, `pubDate`, `slug`, `category`,
