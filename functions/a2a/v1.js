@@ -25,13 +25,12 @@
  * /auth.md.
  */
 
+import { loadPosts, scorePost, tokenize } from '../_lib/archive.js';
+
 const ORIGIN = 'https://runany.dev';
 
 // The A2A protocol version this endpoint implements.
 const PROTOCOL_VERSION = '1.0';
-
-// How long the parsed posts index stays cached inside the isolate.
-const INDEX_TTL_MS = 5 * 60 * 1000;
 
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 20;
@@ -52,14 +51,6 @@ const ERROR_CODES = {
 // wording of the message.
 const SKILLS = ['search-articles', 'list-recent-posts', 'list-by-topic', 'get-article'];
 
-// Words that carry no signal in a search query.
-const STOP_WORDS = new Set([
-  'a', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'but', 'by', 'do', 'does', 'for', 'from',
-  'has', 'have', 'how', 'i', 'in', 'is', 'it', 'me', 'my', 'of', 'on', 'or', 'our', 'show',
-  'that', 'the', 'their', 'them', 'there', 'they', 'this', 'to', 'us', 'was', 'we', 'what',
-  'when', 'where', 'which', 'who', 'why', 'will', 'with', 'you', 'your',
-]);
-
 // Words that can follow "post" or "article" without naming one. A request
 // like "the article about llm" is a search, not a lookup, so these must not
 // be mistaken for a slug.
@@ -72,9 +63,6 @@ const FILLER_WORDS = new Set([
   'there', 'titled', 'to', 'us', 'was', 'were', 'what', 'when', 'where', 'which', 'who', 'why',
   'with', 'you', 'your',
 ]);
-
-// Cached copy of the posts index for this isolate.
-let indexCache = { at: 0, posts: null };
 
 export async function onRequest({ request, env }) {
   const headers = new Headers({
@@ -352,54 +340,6 @@ function runSkill(skill, posts, text, limit) {
     default:
       return searchParts(posts, text, limit);
   }
-}
-
-/** Load the posts index, cached in the isolate for INDEX_TTL_MS. */
-async function loadPosts(env, request) {
-  const now = Date.now();
-
-  if (indexCache.posts && now - indexCache.at < INDEX_TTL_MS) return indexCache.posts;
-
-  const response = await env.ASSETS.fetch(new URL('/api/posts-index.json', request.url));
-
-  if (!response.ok) {
-    throw new Error(`posts index responded with status ${response.status}`);
-  }
-
-  const posts = await response.json();
-
-  if (!Array.isArray(posts)) throw new Error('posts index payload was not a JSON array');
-
-  indexCache = { at: now, posts };
-
-  return posts;
-}
-
-/** Split a query into meaningful lowercase tokens. */
-function tokenize(text) {
-  const tokens = text.toLowerCase().match(/[a-z0-9]+/g) || [];
-
-  return tokens.filter((token) => token.length > 1 && !STOP_WORDS.has(token));
-}
-
-/** Score one post against the query tokens. */
-function scorePost(post, tokens) {
-  const title = (post.title || '').toLowerCase();
-  const description = (post.description || '').toLowerCase();
-  const category = (post.category || '').toLowerCase();
-  const tags = Array.isArray(post.tags) ? post.tags.map((tag) => String(tag).toLowerCase()) : [];
-
-  let score = 0;
-
-  for (const token of tokens) {
-    if (title.includes(token)) score += 5;
-    if (tags.includes(token)) score += 4;
-    if (tags.some((tag) => tag.includes(token))) score += 2;
-    if (description.includes(token)) score += 2;
-    if (category.includes(token)) score += 1;
-  }
-
-  return score;
 }
 
 /** Format one post as a readable text part. */
