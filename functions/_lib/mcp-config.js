@@ -271,6 +271,11 @@ export function buildServerCard() {
     // The shape the scanner accepts.
     serverInfo: { name: MCP_NAME, version: MCP_VERSION },
     endpoint: MCP_ENDPOINT,
+    // The transport, in the shape the isitagentready.com scanner reads it.
+    // The schema puts the transport in remotes[] above; this member repeats
+    // it for consumers that read the older card shape.
+    transport: { type: 'streamable-http', url: MCP_ENDPOINT },
+    url: MCP_ENDPOINT,
     capabilities: SERVER_CAPABILITIES,
   };
 }

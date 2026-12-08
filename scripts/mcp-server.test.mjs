@@ -154,6 +154,15 @@ describe('server card', () => {
     assert.ok(card.capabilities.resources);
     assert.ok(card.capabilities.prompts);
   });
+
+  it('names the transport for the card shapes that read it', () => {
+    const card = buildServerCard();
+
+    assert.equal(card.transport.type, 'streamable-http');
+    assert.equal(card.transport.url, MCP_ENDPOINT);
+    assert.equal(card.url, MCP_ENDPOINT);
+    assert.equal(card.endpoint, MCP_ENDPOINT);
+  });
 });
 
 import { onRequest } from '../functions/mcp/index.js';

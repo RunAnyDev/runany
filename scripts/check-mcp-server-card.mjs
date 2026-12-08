@@ -109,6 +109,12 @@ check(typeof card.endpoint === 'string', 'the card has no top-level "endpoint"')
 check(typeof card.serverInfo?.name === 'string', 'the card has no "serverInfo.name"');
 check(typeof card.serverInfo?.version === 'string', 'the card has no "serverInfo.version"');
 check(card.endpoint === MCP_ENDPOINT, `the card endpoint is "${card.endpoint}", expected "${MCP_ENDPOINT}"`);
+check(
+  card.transport?.type === 'streamable-http',
+  `the card transport type is "${card.transport?.type}", expected "streamable-http"`,
+);
+check(card.transport?.url === MCP_ENDPOINT, `the card transport url is "${card.transport?.url}"`);
+check(card.url === MCP_ENDPOINT, `the card url is "${card.url}", expected "${MCP_ENDPOINT}"`);
 
 // 5. The card and the endpoint agree.
 check(card.name === MCP_NAME, `the card name is "${card.name}", the server name is "${MCP_NAME}"`);
