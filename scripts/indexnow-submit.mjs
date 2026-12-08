@@ -12,6 +12,8 @@
 // hosted at https://runany.dev/{key}.txt so search engines can verify ownership.
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+
+import { signedFetch } from './lib/signed-fetch.mjs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -86,7 +88,7 @@ const payload = {
 };
 
 const submit = async () => {
-  const res = await fetch('https://api.indexnow.org/indexnow', {
+  const res = await signedFetch('https://api.indexnow.org/indexnow', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify(payload),

@@ -676,3 +676,100 @@ When user says "takedown" / "remove post" / forwards an author complaint:
 2. `git add` the specific file, `git commit -m "fix: remove {slug} - {reason}"`, `git push`
 3. **GSC URL removal is MANUAL** — open https://search.google.com/search-console/removals?resource_id=sc-domain:runany.dev → Temporary Removals → New Request → submit exact URL. Mavis has no `submit_removal` tool (Google requires interactive browser login).
 4. If takedown is fact-based (hallucination, factual error) → add the tool/keyword to `.data/blocklist.txt`.
+
+---
+
+## Web Bot Auth (signed outbound requests)
+
+The site is an agent as well as a host: the publisher reads the GitHub trending
+page, asks the Hacker News search API for stories and probes a product site for
+its social card. Those requests are signed with HTTP Message Signatures
+(RFC 9421) following the IETF Web Bot Auth drafts, so the site that receives
+them can check that the request came from runany.dev.
+
+### What is where
+
+| Piece | Path |
+| --- | --- |
+| RFC 9421 core (signature base, Structured Fields) | `functions/_lib/http-signatures.js` |
+| Web Bot Auth profile (key, key set, signing) | `functions/_lib/web-bot-auth.js` |
+| Key directory endpoint | `functions/.well-known/http-message-signatures-directory.js` |
+| Node client for the scripts | `scripts/lib/signed-fetch.mjs` |
+| Python client for the scripts | `scripts/lib/web_bot_auth.py` |
+| Live check of the deployed directory | `scripts/check-web-bot-auth.mjs` |
+| Test vectors of the working group | `scripts/fixtures/web-bot-auth-vectors.json` |
+
+### The key
+
+The signing key is an Ed25519 key, and it is **not** the key of the
+authorization server. The architecture draft says an implementation should not
+reuse a signing key for different purposes, and a token signing key is exactly
+the key that must not end up in the hands of something that only fetches a
+page.
+
+- Local copy: `~/.runany/web-bot-auth-signing-key.pem` (mode 600)
+- Pages secret: `WEB_BOT_AUTH_SIGNING_KEY` of the `runany` project
+- Local development: `.dev.vars` in the repo root, gitignored
+
+Rotating the key:
+
+```bash
+openssl genpkey -algorithm ed25519 -out ~/.runany/web-bot-auth-signing-key.pem
+node -e "const fs=require('fs');fs.writeFileSync('/tmp/secret.json',JSON.stringify({WEB_BOT_AUTH_SIGNING_KEY:fs.readFileSync(process.argv[1],'utf8')}))" ~/.runany/web-bot-auth-signing-key.pem
+npx wrangler pages secret bulk /tmp/secret.json --project-name runany
+rm /tmp/secret.json
+```
+
+A verifier that fetched the directory before the rotation keeps the old key in
+its cache until the cache expires, so the old key should stay in the directory
+for a while after the new one starts signing.
+
+### The shape of the signature, and why
+
+The `Signature-Agent` header is a Structured Fields dictionary:
+
+```
+Signature-Agent: sig1="https://runany.dev/.well-known/http-message-signatures-directory"
+Signature-Input: sig1=("@authority" "signature-agent";key="sig1");created=…;keyid="…";alg="ed25519";expires=…;nonce="…";tag="web-bot-auth"
+Signature: sig1=:…:
+```
+
+Three details are not obvious and each one was checked against a live
+implementation, not against the prose of the draft:
+
+- **The member carries no `type` parameter.** The newest draft defines one and
+  defaults it to `directory`, so it carries no information — and the verifier
+  Cloudflare runs at its edge rejects a member with a parameter it does not
+  know. Dropping it keeps the request verifiable there as well.
+- **The member value is the URL of the directory, not the bare origin.** The
+  newest draft resolves the well-known path at the origin of the member value
+  and the earlier drafts take the member value as the location of the
+  directory; both end up at this URL.
+- **The component selects the member with `;key="sig1"`, and the covered value
+  is the value of that member *and its parameters*.** RFC 9421 Section 2.1.2
+  says so, and the test vectors of the working group show it.
+
+### Checks
+
+```bash
+npm run test:web-bot-auth      # the test vectors of the working group, in both runtimes
+npm run check:web-bot-auth     # the deployed directory, verified like a receiver would
+```
+
+`scripts/check-web-bot-auth.mjs` fetches the deployed directory and verifies the
+signature of the response against the key the directory publishes. The deploy
+workflow runs it after every deployment, because the directory is the one thing
+that can break without any test failing: the key lives in a secret of the
+project, and a deployment that lost the secret would serve an empty key set.
+
+### Two implementations, one profile
+
+The publisher scripts are written in both Python and Node, so the profile is
+implemented twice: `scripts/lib/web_bot_auth.py` and `scripts/lib/signed-fetch.mjs`
+(both on top of `functions/_lib/web-bot-auth.js` for the Node side). Neither is
+allowed to drift: both are checked against the test vectors that Cloudflare
+publishes for the working group, in `scripts/web-bot-auth.test.py` and
+`scripts/web-bot-auth.test.mjs`.
+
+When no key is available the requests are sent unsigned. A missing key must
+never stop the publisher.

@@ -23,6 +23,8 @@ Replaces the ad-hoc OG path probing loop that was rewritten in every session
 """
 import urllib.request, re, sys, argparse
 
+from lib.web_bot_auth import sign_headers
+
 OG_PATHS = [
     '/og-image.png', '/opengraph-image.png', '/og.png', '/social-card.png',
     '/cover.png', '/thumbnail.png', '/assets/og.png', '/images/og.png',
@@ -34,9 +36,11 @@ TIMEOUT = 8
 
 
 def fetch(url, timeout=TIMEOUT):
-    """GET with Googlebot UA. Returns (content_bytes, content_type_str) or (None, error_str)."""
+    """GET with Googlebot UA, signed as runany.dev. Returns (content_bytes, content_type_str) or (None, error_str)."""
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1)'})
+        headers = {'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1)'}
+        headers.update(sign_headers(url))
+        req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read(), r.headers.get('Content-Type', 'unknown')
     except Exception as e:

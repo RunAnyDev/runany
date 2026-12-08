@@ -26,12 +26,16 @@ import sys
 import urllib.request
 from bs4 import BeautifulSoup
 
+from lib.web_bot_auth import sign_headers
+
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 BASE = "https://github.com/trending"
 
 
 def fetch(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"})
+    headers = {"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}
+    headers.update(sign_headers(url))
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", errors="ignore")
 

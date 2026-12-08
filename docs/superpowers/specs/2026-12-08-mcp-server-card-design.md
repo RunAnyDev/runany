@@ -54,23 +54,26 @@ Both are used, because they serve two different consumers:
 | `/mcp/server-card` | The location SEP-2127 reserves. Derived from the server URL by appending the suffix, no invention. |
 | `/.well-known/mcp/server-card.json` | The path the scanner probes (its first candidate). |
 
-Both serve byte-identical content from one data file.
+Both serve byte-identical content, because both render the card from the same `buildServerCard()` function.
 
 ## 3. Architecture
 
 ```
-functions/_lib/mcp-config.js            identity, protocol versions, capabilities,
-                                        tool / resource / prompt definitions
-functions/_lib/mcp-archive.js           archive search over /api/posts-index.json
-functions/mcp/index.js                  the MCP server (POST /mcp)
-functions/mcp/server-card.js            card at /mcp/server-card
+functions/_lib/archive.js                 archive access and search over
+                                         /api/posts-index.json, shared with the A2A endpoint
+functions/_lib/mcp-config.js              identity, protocol versions, capabilities,
+                                         tool / resource / prompt definitions,
+                                         and buildServerCard()
+functions/_lib/mcp-card.js                ETag, conditional requests, CORS and cache headers
+functions/mcp/index.js                    the MCP server (POST /mcp)
+functions/mcp/server-card.js              card at /mcp/server-card
 functions/.well-known/mcp/server-card.json.js
-                                        card at /.well-known/mcp/server-card.json
-functions/.well-known/mcp/server-card.data.json
-                                        the card document
-scripts/check-mcp-server-card.mjs       card + runtime consistency validator
-scripts/mcp-server.test.mjs             node:test suite for the server
+                                         card at /.well-known/mcp/server-card.json
+scripts/check-mcp-server-card.mjs         card + runtime consistency validator
+scripts/mcp-server.test.mjs               node:test suite for the server
 ```
+
+There is no hand-edited card file. The card is generated from the same module the server reads, so the two cannot drift apart.
 
 `mcp-config.js` is the single source of truth. The card and the server both import it, which is how SEP-2127's normative "Consistency with Runtime Behavior" requirement is satisfied structurally rather than by discipline.
 
@@ -130,10 +133,12 @@ Every result is `{ content: [{ type: "text", text }], isError: false }`. A tool 
 
 | URI | Kind | Content |
 | --- | --- | --- |
-| `runany://posts` | static | The full archive index as JSON |
+| `runany://posts` | static | The 20 most recent articles plus the total count of the archive, as JSON |
 | `runany://topics` | static | Every tag and category with its article count |
 | `runany://posts/{slug}` | template | One article's metadata as JSON |
 | `runany://articles/{slug}` | template | One article's full text, read from its Markdown twin |
+
+The `runany://posts` payload is bounded on purpose. The archive holds 1880 articles, and a resource that returned all of them would blow past the context window of the agent reading it. The full index stays available at `/api/posts-index.json` for a client that wants it.
 
 ### 4.3 Prompts
 

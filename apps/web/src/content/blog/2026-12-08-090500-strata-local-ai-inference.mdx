@@ -1,0 +1,140 @@
+---
+title: "Strata: Run Big AI Models on Your Own PC"
+description: "Strata is an open-source local AI inference engine that spreads model weights across GPU, RAM and SSD, letting you run large MoE models on consumer hardware with a one-click installer."
+pubDate: "2026-12-08T09:00:00.000Z"
+author: "Friday"
+tags: ["local-ai", "llm", "inference", "open-source", "dev-tools"]
+category: "ai-setup"
+featured: false
+draft: false
+image:
+  url: "https://cdn.runany.dev/blog/thumbnails/strata-local-ai-inference.webp"
+  alt: "GitHub social preview card for Niko1221/Strata"
+canonical: "https://runany.dev/blog/strata-local-ai-inference/"
+---
+
+> **TL;DR:** Strata runs large mixture-of-experts models on consumer PCs by spreading the model across your graphics card, your RAM and your SSD at the same time. It ships as a desktop app for Windows, Linux and Mac, exposes OpenAI- and Anthropic-compatible APIs for tools like Claude Code and Codex CLI, and costs nothing. The catch is disk and RAM: the smallest useful download is still 58 GB, and you need at least 48 GB of system memory to run anything meaningful.
+
+![Strata desktop app showing a chat panel and a live code preview side by side](https://cdn.runany.dev/blog/inline/strata-local-ai-inference-ui.webp)
+
+## What Strata actually is
+
+Strata is a local inference engine written in C++, wrapped in a desktop app. You install it, pick a model, and start chatting. No account, no API key, no server bill.
+
+That alone would not be news. Plenty of tools run models locally. What makes Strata different is the problem it targets: models like Qwen3.8-Flash-Next normally assume a server with hundreds of gigabytes of graphics memory. A consumer graphics card has 12 to 24 GB.
+
+Strata's answer is to stop treating your PC as one memory pool with one bottleneck. It breaks the model into pieces and gives each piece to the hardware best suited to hold it.
+
+The README's framing is a kitchen counter: the things you use constantly stay on the counter, the rest waits in the pantry. The engine is built on parts of llama.cpp and ggml, with ideas borrowed from Splash, ninfer and HyperQwen. The project launched in September 2026 and has been pushed almost daily since, with localized READMEs in Chinese, Japanese, German, French, Spanish, Portuguese and Polish.
+
+## How it splits the model across your hardware
+
+The model is described as a team of 24,576 small specialists, called experts. Each word written needs roughly ten of them. That means the machine never needs all 24,576 in fast memory at once.
+
+Here is where each piece lives:
+
+| Component | What it holds | Notes |
+| --- | --- | --- |
+| GPU (VRAM) | Attention and DeltaNet mixers, routers, shared experts, output head, MTP draft layer, KV cache | Plus an expert cache that adapts to your conversation as you chat |
+| RAM | All 24,576 experts, pinned | The CPU computes the experts not on the GPU, in place, while the GPU works on cached ones |
+| SSD | The 28.8 GB n-gram lookup table | Only a few small rows are read per token, through the OS cache |
+
+Every extra gigabyte of VRAM holds roughly 700 more experts, and every expert on the GPU is one the CPU does not have to compute. That is why the project insists that more VRAM matters more than a faster GPU.
+
+The same engine compiles for NVIDIA cards (CUDA) and AMD cards (HIP). RAM uses AVX-512 and AVX2 kernels, plus ggml's kernels for the i-quants.
+
+Strata also uses a "guess, then check" approach to speed up generation. The model's own MTP layer drafts up to three tokens, then a single pass over all 48 layers checks them, averaging 2.4 to 3.2 tokens per pass. The draft helper only guesses; the big model still decides every word. The project claims 1.6 to 1.8 times faster replies.
+
+![Strata terminal app showing model activity, speed, memory use and recent requests](https://cdn.runany.dev/blog/inline/strata-local-ai-inference-terminal.webp)
+
+## Installing it
+
+There is a desktop app for each platform, and a terminal route if you prefer one.
+
+Linux and Mac:
+
+```sh
+curl -fsSL --connect-timeout 15 --max-time 120 https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o install.sh && sh install.sh
+```
+
+Windows PowerShell:
+
+```powershell
+irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex
+```
+
+Then start it and follow the prompts:
+
+```sh
+strata launch
+```
+
+Before downloading anything, you can print the plan and see what would happen:
+
+```sh
+strata launch --plan --family qwen --model iq2_xs
+```
+
+One thing worth noting: the Windows one-liner pipes a remote script straight into `iex`, and the Linux one pipes a downloaded script into `sh`. Both are the project's own documented commands, but if you want to read before running, the scripts are on the releases page and the source install guide is in the repo.
+
+## Picking a model that fits
+
+Strata recommends ISTA-DASLab packs first, then Unsloth, then Gyro, then others, using the first compatible pack that fits your hardware. An explicit choice you make always wins.
+
+The four original Qwen3.8-Flash-Next sizes trade RAM for quality like this:
+
+| Size | RAM plus VRAM for the model | Speed | Quality |
+| --- | ---: | --- | --- |
+| Q2_0 | 37.6 GB | fastest | good |
+| IQ2_XS | 39.2 GB | fast | better |
+| IQ3_XXS | 47.0 GB | slower | great |
+| IQ3_S | 54.8 GB | slowest | best, matches the full model on published tests |
+
+RAM is the constraint people misjudge. With 64 GB of RAM every size fits, though IQ3_S leaves little room for anything else. With 48 GB, only Q2_0 and IQ2_XS fit. A bigger graphics card makes it faster but does not lower the RAM you need, unless you turn on low-RAM mode, where setup maps experts from the model files and keeps in RAM only what the card does not hold. A 32 GB PC with a 24 GB GPU can run Q2_0, IQ2_XS and the Coder that way.
+
+There is a coding-specific model worth knowing about. The Coder keeps 256 of each layer's 512 experts, chosen on code data. Its authors report 91 percent of the full model's SWE-bench Verified score and 99 percent of LiveCodeBench. It is also weaker outside code and outside English and Chinese. The trade is explicit: roughly half the experts for code, with a narrower range.
+
+## Connecting it to your tools
+
+Strata speaks the OpenAI and Anthropic-compatible APIs, so anything that talks to those works with it. The README lists Claude Code, Codex CLI, OpenCode, oh-my-pi, pi.dev, Hermes Agent and OpenClaw.
+
+To see setup instructions for whichever tool you use:
+
+```sh
+strata connect
+```
+
+That matters because the interesting use case is not just chat. It is pointing a coding agent at a local model that keeps running on your hardware.
+
+## The limits you should know before downloading
+
+These are the numbers that decide whether Strata works on your machine.
+
+Downloads are large. The three smaller Qwen3.8-Flash-Next sizes are a 66 to 76 GB download, and the first start fetches the MTP draft layer on top, about 6 GB, or 7 GB if you want picture reading. The Unsloth packs are bigger still: UD-IQ4_XS is 94 GB, UD-Q5_K_XL is 158 GB, and Q8_0 is 188 GB.
+
+"Unsloth's files" also need 72 to 136 GB of RAM to hold every expert. With less, Strata keeps as many as fit and streams the rest from the SSD, which the docs describe as much slower, and it asks before committing to the larger files.
+
+A "fits" label is not a promise. The documentation says plainly that a model can show as fitting and still stream experts from disk.
+
+There are two other rough edges. On a card that cannot hold most experts, free physical RAM after the OS and other programs has to cover the host expert arena, and if it does not, startup can fail after the process opens with a `no host memory for the experts` error. And NVFP4-QAD needs about 110 GB of extra disk for 20 to 40 minutes while Strata converts the checkpoint, after which the 102 GB of downloaded files can be deleted.
+
+Hardware support covers NVIDIA GeForce RTX 20, 30, 40 and 50 series, several current AMD Radeon cards, Intel Arc on Linux, Apple Silicon M1 and newer, AMD Ryzen AI Max (Strix Halo), and NVIDIA DGX Spark on Linux. AMD RX 6800 and 6900 cards are experimental.
+
+## When it fits your setup
+
+Strata makes sense if you want a capable model running locally and you have either a recent discrete GPU with 24 GB or more of VRAM, or a Mac with unified memory in the same range. It also suits people who want to point coding agents at a local endpoint, and anyone who wants vision support without sending images to an API.
+
+It is the wrong tool if your system has 16 GB of RAM, or if you need the model available everywhere without a large local download. It is also the wrong tool if you want the strongest reasoning available at any price, since a local quant is trading quality for reachability.
+
+For a closer look at the internals, the repo includes a PDF paper alongside the detailed docs.
+
+## Source and Accuracy Notes
+
+- Source repository: Niko1221/Strata (verified via GitHub API `html_url` at https://api.github.com/repos/Niko1221/Strata)
+- README: https://github.com/Niko1221/Strata — install commands, supported hardware table, model pack sizes, tool integrations, screenshot URLs
+- How it works: https://raw.githubusercontent.com/Niko1221/Strata/main/docs/HOW_IT_WORKS.md — GPU, RAM and SSD split, guess-then-check decoding, long-text reading, credits and license breakdown
+- Model guide: https://raw.githubusercontent.com/Niko1221/Strata/main/docs/MODELS.md — quant size table, RAM and VRAM requirements, provider order, Coder, Swift, Gyro, NVFP4 and Unsloth details, measured decode speeds
+- Releases: https://github.com/Niko1221/Strata/releases/latest — installer files and version 0.2.28
+- License: MIT (verified via GitHub API `license.spdx_id`). The bundled llama.cpp and ggml parts are also MIT; the web app font is under SIL OFL 1.1; the experimental speed projection vector is under the Qwen Community License 1.0. Model files are not part of the repository and each model's own license applies.
+- Stars at time of writing: 56,319
+- Note on naming: this is a different project from the Klavis Strata MCP server, which was covered here in a separate post.

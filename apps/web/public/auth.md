@@ -267,6 +267,41 @@ git push origin main
 - Treat write access as editorial access: whoever holds it can publish articles
   under the site's name.
 
+## Outbound requests (Web Bot Auth)
+
+This site is an agent as well as a host. The publisher reads the GitHub trending
+page, asks the Hacker News search API for stories and probes a product site for
+its social card. Those requests are signed with HTTP Message Signatures (RFC
+9421), so the site that receives them can check that the request really came
+from runany.dev and not from somebody who copied a user agent.
+
+The key directory is published at the well-known URI of the working group:
+
+```
+GET https://runany.dev/.well-known/http-message-signatures-directory
+```
+
+It is a JSON Web Key Set with the public half of the Ed25519 key that signs the
+requests, and the response is signed with the same key, so the directory cannot
+be copied and presented somewhere else. The media type is
+`application/http-message-signatures-directory+json`.
+
+A signed request carries three headers:
+
+| Header | Meaning |
+| --- | --- |
+| `Signature-Agent` | Points at the key directory |
+| `Signature-Input` | Lists the covered components and the parameters |
+| `Signature` | The signature itself |
+
+To verify a request, fetch the directory, take the key whose `kid` matches the
+`keyid` of the signature, rebuild the signature base from the covered
+components, and check the signature. The drafts of the working group describe
+the format in full:
+
+- <https://datatracker.ietf.org/doc/draft-meunier-webbotauth-httpsig-directory/>
+- <https://datatracker.ietf.org/doc/draft-meunier-webbotauth-httpsig-protocol/>
+
 ## Content terms that apply to agents
 
 - `robots.txt` declares `Content-Signal: ai-train=no, search=yes, ai-input=yes`.

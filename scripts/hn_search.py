@@ -27,6 +27,8 @@ Output: JSONL by default, one object per line.
 import urllib.request, json, sys, argparse, time
 from urllib.parse import urlparse
 
+from lib.web_bot_auth import sign_headers
+
 QUERIES = [
     "show+hn+AI+agent+tool",
     "show+hn+launch+developer+tool",
@@ -113,7 +115,9 @@ def fetch_query(q, timeout=10, hits_per_page=12, min_created_at=None):
             )
         else:
             url = f"https://hn.algolia.com/api/v1/search?query={q}&tags=story&hitsPerPage={hits_per_page}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+        headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+        headers.update(sign_headers(url))
+        req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read()).get("hits", [])
     except Exception as e:
