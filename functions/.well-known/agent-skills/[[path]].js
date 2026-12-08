@@ -25,6 +25,12 @@
  * The route file is named [[path]].js because Cloudflare Pages matches a
  * double bracket against any depth of path below it, and hands the matched
  * segments over as an array.
+ *
+ * The SKILL.md artifacts are answered by the Pages asset server instead of
+ * this function: the "/*.md" pattern in apps/web/public/_routes.json keeps
+ * every Markdown file off the Functions path, and the asset server already
+ * answers them with "text/markdown; charset=utf-8". The index and the
+ * archives come through here.
  */
 
 /** The public path of the discovery subtree. */

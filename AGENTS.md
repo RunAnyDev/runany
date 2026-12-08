@@ -481,8 +481,16 @@ and a `skills` array whose entries have `name`, `type` (`skill-md` or `archive`)
 The generator runs from `postbuild:web`, so `npm run build:web` produces
 `apps/web/dist/.well-known/agent-skills/` on its own. The digest is computed
 from the bytes that are written to the build output, so the index and the
-served artifact cannot drift apart. Archives are built with a fixed timestamp,
-owner and file order, so the same skill always produces the same digest.
+served artifact cannot drift apart. The archive members are written
+deterministically (fixed timestamp, owner, group, permissions and file order);
+the gzip wrapper comes from the zlib of the running Node version, so an
+archive digest is stable for a given build environment.
+
+`SKILL.md` artifacts are served by the Pages asset server rather than by the
+Function: the `/*.md` pattern in `apps/web/public/_routes.json` keeps every
+Markdown file off the Functions path. The asset server answers them with
+`text/markdown; charset=utf-8`, which is what the RFC asks for. The index and
+the archives are served by the Function.
 
 ### Publishing a skill
 

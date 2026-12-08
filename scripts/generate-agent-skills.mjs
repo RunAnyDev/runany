@@ -19,9 +19,11 @@
  *
  * The digest is computed from the bytes that are actually written to disk,
  * never from the source file, so the index and the served artifact cannot
- * drift apart. Archives are built with a fixed timestamp, owner and file
- * order, so the same skill always produces the same bytes and the same
- * digest on every machine.
+ * drift apart. The archive members are written deterministically (fixed
+ * timestamp, owner, group, permissions and file order), so the same skill
+ * produces the same tar bytes; the gzip wrapper around them comes from the
+ * zlib of the running Node version, so the digest of an archive is stable
+ * for a given build environment.
  *
  * Run with: node scripts/generate-agent-skills.mjs
  * Options:
