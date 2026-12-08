@@ -455,6 +455,61 @@ All paths redirect permanently (301) to the main domain.
 
 ---
 
+## Agent Skills Discovery (RFC v0.2.0)
+
+The site publishes Agent Skills at the well-known URI registered by the
+[Agent Skills Discovery RFC](https://github.com/cloudflare/agent-skills-discovery-rfc)
+v0.2.0:
+
+```
+https://runany.dev/.well-known/agent-skills/index.json
+```
+
+The index carries `$schema = https://schemas.agentskills.io/discovery/0.2.0/schema.json`
+and a `skills` array whose entries have `name`, `type` (`skill-md` or `archive`),
+`description`, `url` and a `digest` of the form `sha256:{64 hex}`.
+
+### Pieces
+
+| Piece | Path | Role |
+|---|---|---|
+| Skill sources | `skills/<name>/SKILL.md` | Source of truth for every published skill |
+| Generator | `scripts/generate-agent-skills.mjs` | Copies the artifacts into the build output and writes the index with the digests |
+| Pages Function | `functions/.well-known/agent-skills/[[path]].js` | Serves the index and the artifacts with the RFC media types |
+| Validator | `scripts/check-agent-skills.mjs` | Checks the sources, the index and the digests against each other |
+
+The generator runs from `postbuild:web`, so `npm run build:web` produces
+`apps/web/dist/.well-known/agent-skills/` on its own. The digest is computed
+from the bytes that are written to the build output, so the index and the
+served artifact cannot drift apart. Archives are built with a fixed timestamp,
+owner and file order, so the same skill always produces the same digest.
+
+### Publishing a skill
+
+1. Create `skills/<name>/SKILL.md`. The folder name has to match the `name`
+   field in the frontmatter, and the name may only use lowercase letters,
+   digits and single hyphens.
+2. Put extra material in `references/`, `scripts/` or `assets/` next to it.
+   A skill with only a `SKILL.md` is published as `skill-md`; a skill with
+   extra files is bundled into `<name>.tar.gz` and published as `archive`.
+3. Run `npm run check:agent-skills`.
+
+The deploy workflow only rebuilds when `skills/**`,
+`scripts/generate-agent-skills.mjs` or `functions/**` change, so a new skill
+has to be committed with one of those paths touched.
+
+### Checking the live endpoint
+
+```bash
+curl -s https://runany.dev/.well-known/agent-skills/index.json | head -20
+curl -sI https://runany.dev/.well-known/agent-skills/index.json | head -1
+```
+
+The scan at `https://isitagentready.com/api/scan` reports the result as
+`checks.discovery.agentSkills.status`.
+
+---
+
 ## Quick Command Reference
 
 ```bash
