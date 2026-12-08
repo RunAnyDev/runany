@@ -156,6 +156,324 @@ describe('server card', () => {
   });
 });
 
+import { onRequest } from '../functions/mcp/index.js';
+
+/** Send one JSON-RPC message to the MCP endpoint. */
+async function rpc(message, { version = '2026-07-28', extraHeaders = {} } = {}) {
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    ...extraHeaders,
+  };
+
+  if (version) headers['MCP-Protocol-Version'] = version;
+
+  const request = new Request('https://runany.dev/mcp', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(message),
+  });
+
+  const response = await onRequest({ request, env: stubEnv() });
+
+  const text = await response.text();
+
+  return { response, body: text ? JSON.parse(text) : null };
+}
+
+/** The _meta block a modern request carries. */
+function modernMeta(version = '2026-07-28') {
+  return { 'io.modelcontextprotocol/protocolVersion': version };
+}
+
+describe('mcp endpoint', () => {
+  it('refuses a GET', async () => {
+    const response = await onRequest({
+      request: new Request('https://runany.dev/mcp', { method: 'GET' }),
+      env: stubEnv(),
+    });
+
+    assert.equal(response.status, 405);
+  });
+
+  it('answers a modern request with resultType', async () => {
+    const { response, body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/list',
+        params: { _meta: modernMeta() },
+      },
+      { extraHeaders: { 'Mcp-Method': 'tools/list' } },
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(body.result.resultType, 'complete');
+    assert.equal(body.result.tools.length, 4);
+  });
+
+  it('rejects a modern request without the protocol version header', async () => {
+    const { response, body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/list',
+        params: { _meta: modernMeta() },
+      },
+      { version: null, extraHeaders: { 'Mcp-Method': 'tools/list' } },
+    );
+
+    assert.equal(response.status, 400);
+    assert.equal(body.error.code, -32020);
+  });
+
+  it('rejects a modern request whose method header disagrees with the body', async () => {
+    const { response, body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/list',
+        params: { _meta: modernMeta() },
+      },
+      { extraHeaders: { 'Mcp-Method': 'tools/call' } },
+    );
+
+    assert.equal(response.status, 400);
+    assert.equal(body.error.code, -32020);
+  });
+
+  it('rejects a protocol version it does not speak', async () => {
+    const { response, body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/list',
+        params: { _meta: modernMeta('2020-01-01') },
+      },
+      { version: '2020-01-01', extraHeaders: { 'Mcp-Method': 'tools/list' } },
+    );
+
+    assert.equal(response.status, 400);
+    assert.equal(body.error.code, -32022);
+    assert.ok(body.error.data.supported.includes('2026-07-28'));
+  });
+
+  it('answers server/discover with the supported versions', async () => {
+    const { body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'server/discover',
+        params: { _meta: modernMeta() },
+      },
+      { extraHeaders: { 'Mcp-Method': 'server/discover' } },
+    );
+
+    assert.deepEqual(body.result.supportedVersions, ['2026-07-28', '2025-11-25', '2025-06-18']);
+    assert.equal(body.result._meta['io.modelcontextprotocol/serverInfo'].name, 'runany.dev/archive');
+  });
+
+  it('negotiates a legacy version in the initialize handshake', async () => {
+    const { response, body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'TestClient', version: '1.0.0' },
+        },
+      },
+      { version: null },
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(body.result.protocolVersion, '2025-06-18');
+    assert.equal(body.result.serverInfo.name, 'runany.dev/archive');
+    assert.ok(body.result.capabilities.tools);
+  });
+
+  it('rejects the legacy handshake on a modern request', async () => {
+    const { response, body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 13,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2026-07-28',
+          capabilities: {},
+          clientInfo: { name: 'TestClient', version: '1.0.0' },
+          _meta: modernMeta(),
+        },
+      },
+      { extraHeaders: { 'Mcp-Method': 'initialize' } },
+    );
+
+    assert.equal(response.status, 404);
+    assert.equal(body.error.code, -32601);
+    assert.match(body.error.message, /2025-06-18/);
+  });
+
+  it('answers a legacy request without resultType', async () => {
+    const { body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/list',
+      },
+      { version: '2025-06-18' },
+    );
+
+    assert.equal(body.result.resultType, undefined);
+    assert.equal(body.result.tools.length, 4);
+  });
+
+  it('rejects an unknown method', async () => {
+    const { response, body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/nope',
+        params: { _meta: modernMeta() },
+      },
+      { extraHeaders: { 'Mcp-Method': 'tools/nope' } },
+    );
+
+    assert.equal(response.status, 404);
+    assert.equal(body.error.code, -32601);
+  });
+
+  it('searches the archive', async () => {
+    const { body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: {
+          name: 'search_articles',
+          arguments: { query: 'ollama' },
+          _meta: modernMeta(),
+        },
+      },
+      { extraHeaders: { 'Mcp-Method': 'tools/call', 'Mcp-Name': 'search_articles' } },
+    );
+
+    assert.equal(body.result.isError, false);
+    assert.match(body.result.content[0].text, /Running Ollama on a laptop/);
+  });
+
+  it('reports a tool that found nothing as a tool error', async () => {
+    const { body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: {
+          name: 'search_articles',
+          arguments: { query: 'kubernetes' },
+          _meta: modernMeta(),
+        },
+      },
+      { extraHeaders: { 'Mcp-Method': 'tools/call', 'Mcp-Name': 'search_articles' } },
+    );
+
+    assert.equal(body.result.isError, true);
+  });
+
+  it('lists the resources and the templates', async () => {
+    const { body: listed } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'resources/list',
+        params: { _meta: modernMeta() },
+      },
+      { extraHeaders: { 'Mcp-Method': 'resources/list' } },
+    );
+
+    assert.equal(listed.result.resources.length, 2);
+
+    const { body: templates } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 9,
+        method: 'resources/templates/list',
+        params: { _meta: modernMeta() },
+      },
+      { extraHeaders: { 'Mcp-Method': 'resources/templates/list' } },
+    );
+
+    assert.equal(templates.result.resourceTemplates.length, 2);
+  });
+
+  it('reads one article as a resource', async () => {
+    const { body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'resources/read',
+        params: {
+          uri: 'runany://articles/running-ollama-laptop',
+          _meta: modernMeta(),
+        },
+      },
+      {
+        extraHeaders: {
+          'Mcp-Method': 'resources/read',
+          'Mcp-Name': 'runany://articles/running-ollama-laptop',
+        },
+      },
+    );
+
+    assert.match(body.result.contents[0].text, /The article body\./);
+  });
+
+  it('lists and gets the prompts', async () => {
+    const { body: listed } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'prompts/list',
+        params: { _meta: modernMeta() },
+      },
+      { extraHeaders: { 'Mcp-Method': 'prompts/list' } },
+    );
+
+    assert.equal(listed.result.prompts.length, 2);
+
+    const { body: got } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 12,
+        method: 'prompts/get',
+        params: {
+          name: 'summarize_topic',
+          arguments: { topic: 'docker' },
+          _meta: modernMeta(),
+        },
+      },
+      { extraHeaders: { 'Mcp-Method': 'prompts/get', 'Mcp-Name': 'summarize_topic' } },
+    );
+
+    assert.equal(got.result.messages[0].role, 'user');
+    assert.match(got.result.messages[0].content.text, /docker/);
+  });
+
+  it('accepts a notification without a body', async () => {
+    const { response, body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        method: 'notifications/initialized',
+      },
+      { version: '2025-06-18' },
+    );
+
+    assert.equal(response.status, 202);
+    assert.equal(body, null);
+  });
+});
+
 describe('archive helpers', () => {
   it('drops words that carry no signal', () => {
     assert.deepEqual(tokenize('How do I run n8n with Docker?'), ['run', 'n8n', 'docker']);
