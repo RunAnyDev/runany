@@ -7,6 +7,10 @@ for the Web Bot Auth drafts, the same vectors the JavaScript implementation
 is checked against. A request signed here is then understood by a request
 signed there.
 
+The tests use the key of the test vectors, so they do not need the key of
+the site and they run the same way on a build server as on the machine of
+the publisher.
+
 Run with: python3 scripts/web-bot-auth.test.py
 """
 
@@ -34,6 +38,32 @@ def base64url(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def base64url_decode(value):
+    padding = "=" * ((4 - len(value) % 4) % 4)
+    return base64.urlsafe_b64decode(value + padding)
+
+
+def load_vectors():
+    with open(VECTORS, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def vector_key_pem(vector):
+    """The private key of a test vector, in PKCS8 PEM form."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        NoEncryption,
+        PrivateFormat,
+    )
+
+    seed = base64url_decode(vector["key"]["d"])
+    private_key = Ed25519PrivateKey.from_private_bytes(seed)
+    return private_key.private_bytes(
+        Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
+    ).decode("ascii")
+
+
 class TestVectors(unittest.TestCase):
     """The client has to reproduce the published signatures exactly."""
 
@@ -41,15 +71,11 @@ class TestVectors(unittest.TestCase):
     def test_reproduces_the_ed25519_vector(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-        with open(VECTORS, "r", encoding="utf-8") as handle:
-            vectors = json.load(handle)
+        vector = next(v for v in load_vectors() if v["key"]["kty"] == "OKP" and v.get("signature_agent"))
 
-        vector = next(v for v in vectors if v["key"]["kty"] == "OKP" and v.get("signature_agent"))
-
-        # The vector holds the private half of the key, so the signature can be
-        # recomputed and compared with the published one.
-        jwk = dict(vector["key"])
-        seed = base64url_decode(jwk["d"])
+        # The vector holds the private half of the key, so the signature can
+        # be recomputed and compared with the published one.
+        seed = base64url_decode(vector["key"]["d"])
         private_key = Ed25519PrivateKey.from_private_bytes(seed)
 
         created = vector["created_ms"] // 1000
@@ -80,38 +106,9 @@ class TestVectors(unittest.TestCase):
         expected = vector["signature"].split("=", 1)[1].strip(":")
         self.assertEqual(base64.b64encode(private_key.sign(base.encode("utf-8"))).decode("ascii"), expected)
 
-    def test_the_key_id_matches_the_thumbprint_of_the_public_key(self):
-        """The key id is the RFC 8038 thumbprint of the public key."""
-        if not HAVE_CRYPTOGRAPHY:
-            self.skipTest("the cryptography package is not installed")
-
-        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-
-        from lib.web_bot_auth import _load_key
-
-        _, info = _load_key()
-        self.assertIsNotNone(info, "no signing key is available")
-
-        # The canonical form of the key holds its members in lexicographic
-        # order, so the thumbprint is computed over crv, kty and x.
-        canonical = json.dumps(
-            {"crv": info["jwk"]["crv"], "kty": info["jwk"]["kty"], "x": info["jwk"]["x"]},
-            separators=(",", ":"),
-        ).encode("utf-8")
-        self.assertEqual(info["kid"], base64url(hashlib.sha256(canonical).digest()))
-
-        self.assertEqual(info["jwk"]["kty"], "OKP")
-        self.assertEqual(info["jwk"]["crv"], "Ed25519")
-
     def test_the_thumbprint_of_a_known_key(self):
         """The thumbprint of the key of the test vectors is the published one."""
-        if not HAVE_CRYPTOGRAPHY:
-            self.skipTest("the cryptography package is not installed")
-
-        with open(VECTORS, "r", encoding="utf-8") as handle:
-            vectors = json.load(handle)
-
-        vector = next(v for v in vectors if v["key"]["kty"] == "OKP")
+        vector = next(v for v in load_vectors() if v["key"]["kty"] == "OKP")
         jwk = vector["key"]
 
         canonical = json.dumps(
@@ -125,13 +122,32 @@ class TestVectors(unittest.TestCase):
             "the thumbprint of the key of the test vectors does not match the published one",
         )
 
+    @unittest.skipUnless(HAVE_CRYPTOGRAPHY, "the cryptography package is not installed")
+    def test_the_client_computes_the_published_thumbprint(self):
+        """The client derives the key id of a key the way the drafts say."""
+        from lib.web_bot_auth import _load_key
+
+        vector = next(v for v in load_vectors() if v["key"]["kty"] == "OKP")
+        pem = vector_key_pem(vector)
+
+        _, info = _load_key(pem)
+
+        self.assertEqual(
+            info["kid"],
+            vector["signature_input"].split('keyid="', 1)[1].split('"', 1)[0],
+        )
+        self.assertEqual(info["jwk"]["kty"], "OKP")
+        self.assertEqual(info["jwk"]["crv"], "Ed25519")
+        self.assertNotIn("d", info["jwk"], "the private half must never be published")
+
 
 class TestHeaders(unittest.TestCase):
     """The headers of a signed request have to follow the profile."""
 
     @unittest.skipUnless(HAVE_CRYPTOGRAPHY, "the cryptography package is not installed")
     def test_carries_the_three_headers_of_the_profile(self):
-        headers = sign_headers("https://example.com/article")
+        vector = next(v for v in load_vectors() if v["key"]["kty"] == "OKP")
+        headers = sign_headers("https://example.com/article", pem=vector_key_pem(vector))
 
         self.assertIn("Signature-Agent", headers)
         self.assertIn("Signature-Input", headers)
@@ -151,9 +167,18 @@ class TestHeaders(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_CRYPTOGRAPHY, "the cryptography package is not installed")
     def test_the_signature_covers_the_authority(self):
-        headers = sign_headers("https://example.com/article")
+        from lib.web_bot_auth import _load_key
+
+        vector = next(v for v in load_vectors() if v["key"]["kty"] == "OKP")
+        pem = vector_key_pem(vector)
+
+        headers = sign_headers("https://example.com/article", pem=pem)
         signature = headers["Signature"].split("=", 1)[1].strip(":")
         self.assertEqual(len(base64.b64decode(signature)), 64)
+
+        # The key id of the signature names the key of the directory.
+        _, info = _load_key(pem)
+        self.assertIn('keyid="{kid}"'.format(kid=info["kid"]), headers["Signature-Input"])
 
     def test_without_a_key_the_request_is_not_signed(self):
         """A missing key must not stop a script."""
@@ -167,8 +192,6 @@ class TestHeaders(unittest.TestCase):
 
         os.environ.pop("WEB_BOT_AUTH_SIGNING_KEY", None)
         client.KEY_FILE = os.path.join(os.path.dirname(original_file), "no-such-key.pem")
-        client._private_key = None
-        client._key_info = None
 
         try:
             self.assertEqual(client.sign_headers("https://example.com/article"), {})
@@ -176,13 +199,6 @@ class TestHeaders(unittest.TestCase):
             if original_env is not None:
                 os.environ["WEB_BOT_AUTH_SIGNING_KEY"] = original_env
             client.KEY_FILE = original_file
-            client._private_key = None
-            client._key_info = None
-
-
-def base64url_decode(value):
-    padding = "=" * ((4 - len(value) % 4) % 4)
-    return base64.urlsafe_b64decode(value + padding)
 
 
 if __name__ == "__main__":

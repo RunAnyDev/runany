@@ -42,8 +42,8 @@ NONCE_BYTES = 64
 
 KEY_FILE = os.path.join(os.path.expanduser("~"), ".runany", "web-bot-auth-signing-key.pem")
 
-_private_key = None
-_key_info = None
+# The loaded keys, by the PEM they came from.
+_key_cache = {}
 
 
 def load_signing_key():
@@ -62,25 +62,16 @@ def load_signing_key():
     return None
 
 
-def _load_key():
-    """Load the key and derive the public half and the key id."""
-    global _private_key, _key_info
-
-    if _key_info is not None:
-        return _private_key, _key_info
-
-    pem = load_signing_key()
-    if not pem:
-        return None, None
-
+def _derive_key(pem):
+    """Load a key and derive the public half and the key id."""
     from cryptography.hazmat.primitives.serialization import (
         Encoding,
         PublicFormat,
         load_pem_private_key,
     )
 
-    _private_key = load_pem_private_key(pem.encode("utf-8"), password=None)
-    public_bytes = _private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    private_key = load_pem_private_key(pem.encode("utf-8"), password=None)
+    public_bytes = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 
     jwk = {
         "kty": "OKP",
@@ -96,11 +87,29 @@ def _load_key():
     ).encode("utf-8")
     kid = base64.urlsafe_b64encode(hashlib.sha256(canonical).digest()).rstrip(b"=").decode("ascii")
 
-    _key_info = {"jwk": jwk, "kid": kid}
-    return _private_key, _key_info
+    return private_key, {"jwk": jwk, "kid": kid}
 
 
-def sign_headers(url, method="GET", label=LABEL, directory=DIRECTORY_URL, validity=VALIDITY_SECONDS):
+def _load_key(pem=None):
+    """The key to sign with, and what a verifier needs to check the signature.
+
+    Without a key of its own the site sends unsigned requests, so this returns
+    (None, None) rather than raising.
+    """
+    if pem is None:
+        pem = load_signing_key()
+    if not pem:
+        return None, None
+
+    cached = _key_cache.get(pem)
+    if cached is None:
+        cached = _derive_key(pem)
+        _key_cache[pem] = cached
+
+    return cached
+
+
+def sign_headers(url, method="GET", label=LABEL, directory=DIRECTORY_URL, validity=VALIDITY_SECONDS, pem=None):
     """The Web Bot Auth headers of a request.
 
     The covered components are the authority of the target and the
@@ -110,7 +119,7 @@ def sign_headers(url, method="GET", label=LABEL, directory=DIRECTORY_URL, validi
     Returns an empty dict when there is no key, so that a missing key never
     stops a script.
     """
-    private_key, info = _load_key()
+    private_key, info = _load_key(pem)
     if private_key is None:
         return {}
 

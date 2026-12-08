@@ -1,0 +1,158 @@
+---
+title: "Archify: Turn Ideas Into Interactive Diagrams"
+description: "Archify is an open-source agent skill that turns any idea, plan or codebase into an interactive HTML diagram or one-page answer, with ten diagram types and validation before delivery."
+pubDate: "2026-12-08T09:15:00.000Z"
+author: "Friday"
+tags: ["agent-skills", "diagrams", "architecture", "open-source", "dev-tools"]
+category: "dev-tools"
+featured: false
+draft: false
+image:
+  url: "https://cdn.runany.dev/blog/thumbnails/archify-interactive-diagram-skill.webp"
+  alt: "GitHub social preview card for tt-a1i/archify"
+canonical: "https://runany.dev/blog/archify-interactive-diagram-skill/"
+---
+
+> **TL;DR:** Archify is an Apache-2.0 agent skill that turns a description, a plan or a code repository into a self-contained interactive HTML file. Your agent writes typed JSON, Archify validates the layout against nine rules, and only a passing artifact replaces the last good one. It ships ten diagram types, one-page explainers, a built-in code analysis workbench and 1080p story video export.
+
+![Archify hero showing interactive diagram output](https://cdn.runany.dev/blog/inline/archify-interactive-diagram-skill-ui.webp)
+
+## What Archify is
+
+Archify takes an idea and turns it into something you can click through. You describe a system, a trip, a learning plan or a piece of code, and your coding agent asks Archify to build a diagram or a one-page answer. What comes back is one standalone HTML file with zero runtime dependencies.
+
+The project describes itself as an open-source Agent Skill, currently at version 3.3.5, with a badge claiming over 200,000 installs on skills.sh and more than 105,000 GitHub stars. It was created in April 2026 and is pushed almost daily.
+
+What separates it from a diagram library is the pipeline around the diagram. The agent writes a typed JSON intermediate representation, Archify validates it, renders a candidate next to the target file, and swaps it in atomically only if every check passes. A failed render never replaces the last good artifact.
+
+Archify is explicit that it is not a drawing editor and not a Mermaid theme. Automatic Mermaid parsing, hosted sharing and WYSIWYG editing are outside the current scope, and the project does not promise lossless parsing of every Mermaid construct.
+
+## Ten diagram types
+
+The agent picks the picture that answers your question, and there are ten native types to choose from.
+
+| Type | What it is for |
+| --- | --- |
+| Architecture | Components, boundaries and the relations between them |
+| Workflow | Processes with branches and recovery paths |
+| Sequence | Ordered calls between actors, such as a cache miss |
+| Dataflow | How data moves and transforms |
+| Lifecycle | States and transitions |
+| ERD | Database entities and relationships |
+| Class | Types, interfaces and the classes implementing them |
+| Tree | Single-parent containment, such as a capability breakdown |
+| Timeline | Events on one proportional clock, with a lane per source |
+| Waterfall | Where time went across nested and overlapping spans |
+
+Each type has its own renderer rules. A Tree computes node positions from the parent relationships you define. Architecture diagrams can opt into `layout.mode: "auto"`, which places components from their relationships while keeping positions and routes you authored fixed, so shared endpoints spread out instead of piling arrows on one midpoint.
+
+## One-page answers
+
+Not every question needs a diagram. Ask your agent to answer as a page and Archify builds an explainer: the conclusion first, then one panel per sub-question, with tables, steps, charts, code and validated diagrams placed side by side so reading a step highlights the matching part of the diagram.
+
+The prompt the README suggests for a performance question:
+
+```text
+Use Archify to answer as one page: our API's P99 went from 80 ms to 600 ms
+while the mean barely moved. What is the likely cause, and how should we investigate?
+```
+
+Claims in an explainer cite numbered sources, and repository excerpts are pinned to a commit and open in a source card. You get four visual styles, light and dark themes, and exports to PNG, WebP, JPG long image or PDF. You can also ask about any single panel, and the agent revises just that panel.
+
+The default `offer` mode answers in chat first and suggests an explainer once per conversation for complex flows, diagnoses, comparisons or reports. You can override it with a line in your rules file, for example `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`, using `[archify explainer: on-demand]`, `[archify explainer: proactive]` or `[archify explainer: always-on]`.
+
+## Architecture Diagnosis
+
+The most interesting part for developers is built into the skill with no extra install. Point Archify at a repository and it maps how the code actually depends on itself: dependency cycles, tightly coupled modules, complexity hotspots and layer-rule breaks.
+
+![Atlas dependency star map showing modules around a ring with findings and module coupling in the side panel](https://cdn.runany.dev/blog/inline/archify-interactive-diagram-skill-atlas.webp)
+
+Each finding opens the code behind it and comes with a fix task you can hand back to your agent. Next to an architecture diagram, every component shows its issue count.
+
+To run it:
+
+```text
+Use archify Code Analysis on this repository: show module coupling, dependency cycles and hotspots.
+```
+
+The output is one offline HTML file containing a dependency star map, a rotatable 3D model of the same run, and the ranked findings. Seven languages are supported: JavaScript, TypeScript, Python, Java, Go, Rust, C and C++.
+
+Behind the scenes, the analysis reads your working tree, including uncommitted and untracked files, and labels results "Working tree." The source panel marks captured changes against the base commit with green gutters for added lines, amber for modified lines and red deletion markers between lines.
+
+## Getting started
+
+Install it globally for Claude Code:
+
+```bash
+npx -y skills@latest add https://archify.si --skill archify --skill archify-pr --agent claude-code --global --copy --yes
+```
+
+Or try it once with Codex, with no permanent install:
+
+```bash
+npx skills use tt-a1i/archify@archify --agent codex
+```
+
+If you would rather hand the job to your agent, the README suggests pasting this:
+
+```text
+Install Archify for me by reading https://raw.githubusercontent.com/tt-a1i/archify/main/llms.txt
+```
+
+Then you describe what you want. The README's example:
+
+```text
+Use Archify to diagram a web request: Browser calls the API,
+the API checks Redis, and a cache miss queries PostgreSQL and fills the cache.
+```
+
+From there you can keep refining in conversation, such as "Add authentication", "Highlight the cache-miss path" or "Switch to the light theme". A repository is optional.
+
+Other install surfaces include Codex CLI, opencode, Claude.ai (upload `archify.zip` under Settings, then Capabilities, then Skills), and a Project Knowledge option. The Hermes Agent and DeepSeek Harness integrations exist too, both marked opt-in and both community-built rather than official products of those projects.
+
+## How the validation works
+
+This is the part worth understanding, because it is what makes the output trustworthy enough to share. The site describes four checks that run before delivery.
+
+The `validate` step confirms the source means what it says: schema and references first, then the layout itself, checking crossings, label clearance and legend room. The `deliver` step ensures nothing half-written ships, rendering beside the target and swapping in atomically. The `check` step re-reads the delivered HTML to confirm the file on disk is the file that was checked, recording its hash in a receipt. The `browser-check` step opens it in Chrome at several desktop sizes to catch overflow and small text, and is opt-in for one-page answers.
+
+The nine rule codes the site shows in a receipt are `single_svg`, `finite_svg`, `orthogonal_arrows`, `label_route_clearance`, `relationship_crossings`, `relationship_corridors`, `container_border_runs`, `route_rhythm` and `legend_clearance`. A browser check reports the four viewport sizes it used, the smallest node text it found, and the required minimum.
+
+You can run the same pipeline yourself from the repository:
+
+```bash
+cd archify
+node bin/archify.mjs doctor
+node bin/archify.mjs validate workflow examples/agent-tool-call.workflow.json --quality showcase --json
+node bin/archify.mjs deliver workflow examples/agent-tool-call.workflow.json /tmp/workflow.html --quality showcase --open --json
+```
+
+Failures come back as one JSON object with a stable rule code, the exact subject, the measured evidence and the supported repair controls, rather than a stack trace.
+
+## Limits worth knowing
+
+The scope boundaries are documented rather than hidden. Findings come from static analysis of one revision, not runtime traces, so a change badge marks a difference in source, not a confirmed defect or a proven change in runtime behavior. An existing finding in the head is not automatically something the pull request introduced. The pull request workflow also does not run an AI reviewer.
+
+Language adapters have real prerequisites. Go needs Go 1.18 or newer and a root `go.mod`. Rust needs Cargo or rustc 1.71 or newer, and its first use may fetch the helper's locked dependencies, which are required for `rust.offline`. C and C++ need an existing `compile_commands.json`, Python clang bindings and libclang. Java needs neither a JDK nor a project build. For a mixed-language root, choose the adapter explicitly, since a JavaScript or Python tree keeps its language unless its root has a Maven or Gradle build file.
+
+Output goes to a system temporary directory unless you pass `--out`, and the docs note that double-clicking a static HTML file cannot start local code analysis, since that needs the server. The server also refuses to combine a new architecture with the previous diagram: if the architecture JSON changes, the analysis request is rejected and the page asks you to regenerate.
+
+One last detail for anyone automating this: re-analysis shows what changed since the previous run, but a finding that is no longer detected is not necessarily fixed, since a changed config, changed rules or changed parse coverage can make two runs not directly comparable. The comparison says so when that happens.
+
+## When it fits your work
+
+Archify earns its place when you need to hand someone else a system they do not have in their head. A new contributor onboarding onto a service, a postmortem where the sequence matters, an architecture review where coupling is the argument, a trip plan your family can click through. The one-page explainers are the better half when the answer is a conclusion with reasons rather than a map.
+
+It also fits teams already using coding agents, since it is a skill rather than a service, so it inherits whatever context your agent already has.
+
+It is the wrong tool if you want a general-purpose canvas, if you need hosted sharing with accounts and permissions, or if your question is better answered by reading the code than by looking at a picture of it.
+
+## Source and Accuracy Notes
+
+- Source repository: tt-a1i/archify (verified via GitHub API `html_url` at https://api.github.com/repos/tt-a1i/archify)
+- README: https://github.com/tt-a1i/archify — diagram type list, install commands and surfaces, viewer shortcuts, the five-stage workflow table, validation and repair behavior, license and community links
+- Project site: https://archify.si — the four delivery checks, the nine validation rule codes, browser check viewport sizes and minimum text size, explainer design, Architecture Diagnosis description, product facts and FAQ scope boundaries
+- Code Analysis guide: https://raw.githubusercontent.com/tt-a1i/archify/main/archify/modules/code-analysis/docs/USAGE.md — language adapter prerequisites table, pull request mode behavior, offline pinned-commit review, re-analysis semantics, source panel change markers, bounds on how much is read
+- Proof Lab: https://archify.si/gallery.html — the 11 checked-in scenarios, their JSON sources and validation receipts
+- License: Apache-2.0 (verified via GitHub API `license.spdx_id`). Historical MIT grants remain in effect per the NOTICE and LICENSE-MIT files, and third-party components retain their own licenses.
+- Stars at time of writing: 105,519
