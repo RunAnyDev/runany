@@ -474,6 +474,49 @@ describe('mcp endpoint', () => {
   });
 });
 
+import { serverCardResponse } from '../functions/_lib/mcp-card.js';
+
+describe('server card response', () => {
+  it('serves the card as JSON with the card media type', async () => {
+    const response = serverCardResponse(new Request('https://runany.dev/mcp/server-card'));
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /application\/mcp-server-card\+json/);
+
+    const card = await response.json();
+
+    assert.equal(card.endpoint, 'https://runany.dev/mcp');
+    assert.equal(card.serverInfo.name, 'runany.dev/archive');
+  });
+
+  it('caches the card for an hour', async () => {
+    const response = serverCardResponse(new Request('https://runany.dev/mcp/server-card'));
+
+    assert.match(response.headers.get('cache-control'), /max-age=3600/);
+    assert.ok(response.headers.get('etag'));
+  });
+
+  it('answers a conditional request with 304', async () => {
+    const first = serverCardResponse(new Request('https://runany.dev/mcp/server-card'));
+    const etag = first.headers.get('etag');
+
+    const second = serverCardResponse(
+      new Request('https://runany.dev/mcp/server-card', { headers: { 'if-none-match': etag } }),
+    );
+
+    assert.equal(second.status, 304);
+  });
+
+  it('answers HEAD without a body', async () => {
+    const response = serverCardResponse(
+      new Request('https://runany.dev/mcp/server-card', { method: 'HEAD' }),
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), '');
+  });
+});
+
 describe('archive helpers', () => {
   it('drops words that carry no signal', () => {
     assert.deepEqual(tokenize('How do I run n8n with Docker?'), ['run', 'n8n', 'docker']);
