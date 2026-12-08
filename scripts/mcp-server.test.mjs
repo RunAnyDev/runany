@@ -429,6 +429,49 @@ describe('mcp endpoint', () => {
     assert.match(body.result.contents[0].text, /The article body\./);
   });
 
+  it('answers a resource read that finds nothing with a JSON-RPC error', async () => {
+    const { response, body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 14,
+        method: 'resources/read',
+        params: {
+          uri: 'runany://articles/no-such-article',
+          _meta: modernMeta(),
+        },
+      },
+      {
+        extraHeaders: {
+          'Mcp-Method': 'resources/read',
+          'Mcp-Name': 'runany://articles/no-such-article',
+        },
+      },
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(body.error.code, -32602);
+    assert.equal(body.result, undefined);
+  });
+
+  it('answers a prompt that needs an argument it did not get with a JSON-RPC error', async () => {
+    const { body } = await rpc(
+      {
+        jsonrpc: '2.0',
+        id: 15,
+        method: 'prompts/get',
+        params: {
+          name: 'summarize_topic',
+          arguments: {},
+          _meta: modernMeta(),
+        },
+      },
+      { extraHeaders: { 'Mcp-Method': 'prompts/get', 'Mcp-Name': 'summarize_topic' } },
+    );
+
+    assert.equal(body.error.code, -32602);
+    assert.equal(body.result, undefined);
+  });
+
   it('lists and gets the prompts', async () => {
     const { body: listed } = await rpc(
       {

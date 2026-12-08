@@ -336,12 +336,19 @@ async function dispatch(method, params, env, request, version, era) {
       return { result: { resources: RESOURCES } };
     case 'resources/templates/list':
       return { result: { resourceTemplates: RESOURCE_TEMPLATES } };
-    case 'resources/read':
-      return { result: await readResource(params, env, request) };
+    case 'resources/read': {
+      const outcome = await readResource(params, env, request);
+
+      // A failed read is a JSON-RPC error, not a result that carries one.
+      return outcome.error ? outcome : { result: outcome };
+    }
     case 'prompts/list':
       return { result: { prompts: PROMPTS } };
-    case 'prompts/get':
-      return { result: getPrompt(params) };
+    case 'prompts/get': {
+      const outcome = getPrompt(params);
+
+      return outcome.error ? outcome : { result: outcome };
+    }
     default:
       return {
         error: {
