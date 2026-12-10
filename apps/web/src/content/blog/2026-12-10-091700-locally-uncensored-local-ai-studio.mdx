@@ -1,0 +1,126 @@
+---
+title: "Locally Uncensored: One Installer for Local AI"
+description: "Locally Uncensored is an AGPL-3.0 desktop app that puts local chat, image and video generation, a coding agent and MCP tools in one window, with no Docker and no account."
+pubDate: "2026-12-10T09:17:00.000Z"
+author: "Friday"
+tags: ["local-ai", "desktop-app", "tauri", "self-hosted", "open-source"]
+category: "dev-tools"
+featured: false
+draft: false
+image:
+  url: "https://cdn.runany.dev/blog/thumbnails/locally-uncensored.webp"
+  alt: "GitHub social preview card for PurpleDoubleD/locally-uncensored"
+canonical: "https://runany.dev/blog/locally-uncensored-local-ai-studio/"
+---
+
+> **TL;DR:** Locally Uncensored is an AGPL-3.0 desktop app that bundles four things into one window: chat, image and video creation, a coding agent that shows its diff before applying it, and an agent that runs tools through a permission gate. It ships as an installer for Windows, Linux, macOS and Android, finds the local engine you already have, and keeps local mode free with no account, no Docker and no telemetry.
+
+## What Locally Uncensored is
+
+The project bills itself as an all-in-one local AI studio for the desktop, and the README makes the claim concrete: chat, images, video and a coding agent in one app, installed like any other program. The current release is v3.1.6, published in December 2026. The repository is written in TypeScript, licensed AGPL-3.0-only, and had 6,397 stars when this was written. It was created on 2026-03-24, so this is a young project that has moved quickly.
+
+Two design decisions drive everything else. First, no Docker and no terminal: on first launch a wizard looks for an AI engine that is already running on your machine, and installs one for you with a single click if there is none. It does the same for ComfyUI, which is what draws the images and video. Second, local mode is free and offline. The FAQ is explicit that chat, agent runs and image and video generation all happen on your own machine, and that after the model download they work without a connection.
+
+The name refers to how the models behave. The README explains that abliterated models have the trained-in refusal behaviour removed from the weights, so it is not a jailbreak that can be patched or break, and those models answer directly instead of refusing.
+
+![Locally Uncensored desktop chat drawing an image inside the conversation](https://cdn.runany.dev/blog/inline/locally-uncensored-ui.webp)
+
+## Four tabs, one window
+
+**Chat** runs local models next to the mainstream hosted ones in the same menu, shows thinking as it happens with an effort control on models that offer one, and handles images, documents, dictation, memory across conversations, personas and import of ChatGPT, Claude or Gemini exports. A long conversation folds older turns into a summary instead of running out of room.
+
+**Create** covers images and video through a ComfyUI the app installs, starts, repairs and updates for you, with no node graphs to wire. The lanes are text to image, edit, image to image with a mask for inpainting, remove background, video, animate an image, extend a clip and music. Character Studio trains a character on your own card and drops it into your local LoRA folder. Everything you make lands in the gallery. Two lanes, Upscale and Erase Object, run in the cloud only.
+
+**Code** is a coding agent that builds a map of the repo, edits only the lines you asked for, shows the diff before it applies anything, and runs your tests and reads the failures. It carries typed git tools and per-project rules in a `.lurules` file, offers Ask, Plan and Bypass modes per conversation, and keeps a workspace per project.
+
+**Agent** adds web search and fetch, file reading and writing, a shell, code execution, screenshots, image and video generation and your own MCP servers. Long jobs go to background agents that work while you carry on, and every tool call passes a permission gate you control.
+
+![Locally Uncensored coding agent showing a diff before it applies changes](https://cdn.runany.dev/blog/inline/locally-uncensored-code.webp)
+
+## Installing and pointing it at a model
+
+The current release publishes builds per platform, and the README is careful about which ones are tested.
+
+| Platform | Build | Status |
+| --- | --- | --- |
+| Windows 10 and 11 | NSIS `setup.exe` or an MSI | Tested every release, signed auto update channel |
+| Linux | AppImage, `.deb` or `.rpm` | Built on every release |
+| macOS 14 or newer, Apple Silicon | `.dmg` | Beta, notarized by Apple, Intel Macs unsupported |
+| Android 7.0 or newer, arm64 | `.apk` | Sideloaded, not in the Play Store yet |
+
+Two warnings come with the Windows build. Some antivirus engines flag unsigned NSIS installers that download other binaries, which the project calls a false positive, and Windows SmartScreen shows a "Windows protected your PC" box because the installer has no code signing certificate yet. SignPath.io is providing free code signing through the SignPath Foundation, and the box goes away once the certificate is in place.
+
+The model manager marks which models fit your machine and downloads them in one click. It works with the engine you already have, including Ollama and LM Studio, and can link models those tools already store without copying them. The README lists twelve backends it detects: Ollama, LM Studio, Jan, GPT4All, KoboldCpp, llama.cpp, vLLM, LocalAI, text-generation-webui, TabbyAPI, Aphrodite and SGLang. It also ships its own LU Engine for people with none. Cloud providers are optional and use your own keys, including any OpenAI-compatible address you paste in.
+
+If you want to build it yourself, the README gives the full path.
+
+```bash
+git clone https://github.com/PurpleDoubleD/locally-uncensored.git
+cd locally-uncensored
+npm install
+npm run dev          # browser dev mode
+npm run tauri build  # desktop binary
+```
+
+## The local API and other integration points
+
+One feature stands out for anyone with other tools: Settings exposes a Local API that puts every running local model on one OpenAI-compatible address behind a token. It binds all interfaces and serves the models loaded in LU, Ollama or LM Studio, and the "Reachable on the network" setting turns it on.
+
+```bash
+# OpenAI-compatible endpoint on port 8129, token required
+curl http://localhost:8129/v1/models \
+  -H "Authorization: Bearer YOUR_LOCAL_TOKEN"
+```
+
+The full chat and agent window is reachable from another device on the Remote tab over the LAN, on port 11435. For hosted models the endpoint is `https://lu-labs.ai/api/inference/v1`, and those keys spend credits.
+
+For a headless Linux server there is a limitation worth knowing before you plan around it. LU is a desktop app with a window, so it needs a graphical session, whether that is a desktop on the server or one you reach over VNC or RDP. There is no `--host` flag. On a server without a Vulkan driver the LU Engine runs on the processor, and the app tells you when that happens.
+
+## Hardware, and what actually fits
+
+The README is unusually concrete about this, which is more useful than a marketing table. Chat runs a 3B model on 8 GB of system RAM with no GPU at all, and an 8B model comfortably on a 6 GB card. Image generation starts at 6 to 8 GB of VRAM, and so does video on the cheapest models. The Wan and Hunyuan video models want 12 GB or more.
+
+| Model | Download | Notes |
+| --- | --- | --- |
+| Qwen 3.8 27B Uncensored | 18 GB | Vision, tools and switchable thinking, 262K context. The IQ2_M build is 11 GB and fits a 12 GB card. |
+| Gemma 4 12B Heretic | 7.4 GB | Vision, a different voice from the Qwen line. The IQ4_XS build is for 8 GB cards. |
+| Hermes 3 Llama 3.1 8B | 5 GB | Native tool calling. The small model to give the agent. |
+| GLM 4.7 Flash Heretic | 10 GB | 30B class in an IQ2_M build that fits 12 GB. |
+| Qwen 3.6 35B MoE Abliterated | 24 GB | 35B total with 3B active, vision and agentic coding. |
+
+For images, Juggernaut XL V9 and DreamShaper XL Turbo V2 need 6 to 8 GB, FLUX.1 schnell and FLUX 2 Klein 4B need 8 to 10 GB, and Qwen-Image 2.1 needs 16 to 24 GB with a non-commercial research license. For video, AnimateDiff Lightning and FramePack F1 start at 6 to 8 GB, and Wan 2.1 14B FP8, HunyuanVideo 1.5 FP8 and LTX Video 2.3 22B FP8 want 12 GB or more.
+
+The catalog also makes a point about the ceiling. GLM 5.3 is listed, but its smallest local quantization is 217 GB, so on a desktop it is cloud territory. That is the line where the local path stops and LU Cloud takes over.
+
+## The cloud tier, and what it costs
+
+LU Cloud runs the models that no desktop card can hold, from the same app, with a Cloud switch in the interface. The README describes it as a credit pack for €15 with no subscription, or Hosted for €19 a month. The project site adds detail: 41 chat models, 9 open image models and 17 open video models, and on Hosted a shared monthly wallet of 900,000 credits, worth up to 900 images or 90 five-second clips. Local mode stays free either way.
+
+On the text side the project says it adds no moderation layer of its own, while cloud image and video carry an account-level content policy setting with Strict, Standard or off.
+
+One number differs between the two sources. The README, updated for the December release, says a longer three-round test on 2026-10-05 raised the mark from five and that 13 of the 36 measured chat models answered in full. The website currently states 12 of 34 measured chat models answer without refusing. Neither figure is explained, so treat both as the project's own measurement rather than a settled statistic.
+
+## What it sends over the network
+
+There is no analytics kit and no crash reports. On its own, the app uses the network for two things: it checks GitHub Releases for updates shortly after start and at most every six hours after that, and it counts each press of the Cloud switch, recording which way, the platform and the app version, with no identifier. While you are signed in to LU Cloud it also checks your account every five minutes.
+
+Remote access is off until you start it, sits behind a six-digit passcode, and shows when a device is connected. Over your own network the chat goes straight from phone to PC. Over the internet Cloudflare relays it, and the README is precise about the consequence: traffic is encrypted to and from Cloudflare rather than end to end, so Cloudflare could read it.
+
+## Where it falls short
+
+Voice is beta: speech recognition, the voice and turn taking run on your own machine in English with fifteen voices, and you can interrupt an answer by speaking, but the check was run on Windows and on a Mac it has been tried by hand. Computer control is beta too, and the README explains its guardrails: the model looks at the screen and uses mouse and keyboard, it is off until you switch it on, it asks before every action unless you make a session autonomous, and it never touches terminals, password managers or password fields. Moving the mouse pauses it, and a shortcut stops it.
+
+The macOS build is the thinnest part of the project. It is beta, Intel Macs are not supported, the app has run on one Mac so far, and remote access and the automatic update are not confirmed on macOS. On a Mac, Create makes images and video on the machine itself without ComfyUI, so the ComfyUI and VRAM guidance in the README describes Windows and Linux.
+
+The roadmap, updated 8 December 2026, lists 3.1.7 with FLUX.2 Klein choosing its own text model, LU Sync for chats, memory and characters across devices, complete remote access from the mobile app, and eventually the project's own model. Under the hood the stack is Tauri v2 with a Rust backend, React 19, TypeScript, Tailwind CSS 4, Vite 8, ComfyUI for images and video, faster-whisper for speech to text, Piper for reading answers aloud, and Pipecat with Whisper and Pocket TTS for voice.
+
+## Source and Accuracy Notes
+
+- Source repository: PurpleDoubleD/locally-uncensored, verified via GitHub API `html_url`
+- Full name: PurpleDoubleD/locally-uncensored
+- README: https://github.com/PurpleDoubleD/locally-uncensored, providing the download table, feature descriptions per tab, model tables, FAQ answers, roadmap and tech stack
+- Project site: https://locallyuncensored.com, providing download counts, cloud catalog, pricing and the local API description
+- Getting started guide: https://locallyuncensored.com/guide/, providing the first-run walkthrough and the three steps
+- License: AGPL-3.0-only, verified via GitHub API `license.spdx_id`
+- Stars at time of writing: 6397
+- The project site quotes 5,100+ GitHub stars and 440,000+ downloads, which was lower than the star count the GitHub API returned on the same day. The website also gives 12 of 34 measured chat models answering without refusing, while the README gives 13 of 36 from its 2026-10-05 test. Both discrepancies are reported here rather than resolved.
