@@ -1,0 +1,169 @@
+---
+title: "Hindsight: Agent Memory That Actually Learns"
+description: "Hindsight is an MIT-licensed agent memory system with retain, recall and reflect operations, backed by Postgres and pgvector, and it plugs into Claude Code, Cursor and LangGraph."
+pubDate: "2026-12-10T09:15:00.000Z"
+author: "Friday"
+tags: ["agent-memory", "ai-agents", "python", "self-hosted", "open-source"]
+category: "ai-setup"
+featured: false
+draft: false
+image:
+  url: "https://cdn.runany.dev/blog/thumbnails/hindsight.webp"
+  alt: "GitHub social preview card for hindsightai/hindsight"
+canonical: "https://runany.dev/blog/hindsight-agent-memory/"
+---
+
+> **TL;DR:** Hindsight is an MIT-licensed memory service that gives an agent three operations, retain, recall and reflect, stored in Postgres with pgvector rather than a flat vector index. Memories land in isolated banks, consolidate into evidence-backed observations, and answer questions with four retrieval strategies fused by rank. You start it with one Docker command, then call it from Python, Node, Go, an MCP client, or let it wire itself into Claude Code and Cursor.
+
+## What Hindsight is
+
+Hindsight is a memory system for agents, built by the company formerly called Vectorize, now Hindsight AI. The repository states the aim plainly: most agent memory systems focus on recalling conversation history, while Hindsight targets agents that learn rather than just remember. That distinction shows up in the data model, not in the wording.
+
+The project ships as a server plus client libraries. The server exposes a REST API, a web UI on a second port, and a Model Context Protocol endpoint per memory bank. Clients exist for Python (`hindsight-client`), Node and TypeScript (`@vectorize-io/hindsight-client`), Go, and a CLI. There is also an embedded mode that starts the server inside your Python process, so nothing has to listen on a port.
+
+The repository is MIT licensed, written in Python, and had 68,418 stars when this was written. It was created on 2025-10-30 and pushed to on 2026-12-10, so this is a young project on a steep curve.
+
+![Hindsight memory architecture overview with facts, entities, observations and pages](https://cdn.runany.dev/blog/inline/hindsight-agent-memory-ui.webp)
+
+## How memory is organized
+
+Hindsight splits memory into five kinds rather than one undifferentiated store:
+
+- **World facts**, objective claims it was told, such as a statement that a stove gets hot.
+- **Experiences**, things the bank itself did, such as recommending Python to someone.
+- **Observations**, beliefs consolidated from many facts, with their supporting evidence attached.
+- **Mental models**, a standing answer to a question you ask often.
+- **Pages**, living documents the bank writes about itself.
+
+Facts live in banks. A bank is one isolated store for one user, agent or project, and the docs are firm about isolation: no cross-bank leakage. Banks carry background context and disposition traits such as skepticism, literalism and empathy, which shape how reflect reasons over what it finds.
+
+Under the hood, retain uses an LLM to pull out facts, temporal data, entities and relationships, then normalizes them into canonical entities, time series and search indexes. Each fact links to the entities it mentions and to other facts that share them. That linking is what lets a question about where someone works resolve from two facts that were never stored together.
+
+Observations are the consolidation layer. A background worker merges overlapping facts into one deduplicated belief, keeps the exact quotes that support it, and counts the proofs. New evidence refines an observation instead of overwriting it, so the history of a belief stays readable. When fresh facts have landed but consolidation has not caught up, reflect treats the affected observations as stale and checks them against raw facts first.
+
+Mental models are the cheapest read path. You define a question once, such as what this user's preferences are, and Hindsight writes the answer, stores it, and rewrites it in the background as the bank learns. Reading one is a database read, with no retrieval and no LLM call. Pages are the same idea with the mechanics hidden: wiki-style folders of living documents that can be projected onto disk as ordinary markdown.
+
+## The three operations
+
+Everything goes through three calls.
+
+```python
+from hindsight_client import Hindsight
+
+client = Hindsight(base_url="http://localhost:8888")
+
+# Retain: Store information
+client.retain(bank_id="my-bank", content="Alice works at Google as a software engineer")
+
+# Recall: Search memories
+client.recall(bank_id="my-bank", query="What does Alice do?")
+
+# Reflect: Generate disposition-aware response
+client.reflect(bank_id="my-bank", query="Tell me about Alice")
+```
+
+Recall is the interesting one. It runs four searches in parallel: semantic vector similarity, BM25 keyword matching, graph traversal over entity, temporal and causal links, and temporal filtering over a parsed time window. Results are merged with reciprocal rank fusion so no single arm's scoring scale dominates, then reranked by a cross-encoder that reads the query and the memory together, then trimmed to a token budget rather than a result count. Agents budget in tokens, not in result counts, so that last detail matters more than it sounds.
+
+## Benchmarks, and the number worth reading twice
+
+The documentation site publishes a comparison, described as current as of January 2026, against the next best system in each row.
+
+![Hindsight benchmark comparison chart across memory benchmarks](https://cdn.runany.dev/blog/inline/hindsight-agent-memory-bench.webp)
+
+| Benchmark | Hindsight | Next best system |
+| --- | --- | --- |
+| LongMemEval-S | 94.6% | 74.0% |
+| LoComo | 92.0% | 80.3% |
+| PersonaMem | 86.6% | 84.4% |
+| PrecisionMemBench | 85.7% | no published comparison |
+| LifeBench | 71.5% | 61.0% |
+| BEAM (10M tokens) | 64.1% | 40.6% |
+
+The project states that these benchmark numbers were independently reproduced by researchers at the Virginia Tech Sanghani Center for Artificial Intelligence and Data Analytics and by The Washington Post, while other scores in the table are self-reported by software vendors. Live results, including per-model accuracy, latency and cost, are published at benchmarks.hindsight.ai.
+
+The arXiv paper at arxiv.org/abs/2512.12818 frames the architecture as four logical networks, covering world facts, agent experiences, synthesized entity summaries and evolving beliefs. It reports that with an open-source 20B backbone, overall accuracy goes from 39% to 83.6% against a full-context baseline using the same model, beating full context GPT-4o. Scaling the backbone further pushes LongMemEval to 91.4% and LoCoMo to 89.61%, against 75.78% for the strongest prior open system.
+
+One figure deserves a second look. On the sdebench suite, the documentation reports the same 60 to 61 of 61 tasks solved with and without memory, with memory costing fewer corrections and less money. Memory did not make the agent solve more tasks; it made it solve the same set more cheaply. If you are evaluating a memory system on task completion alone, that is where the case is weakest, and it is the number to check against your own workload rather than the headline accuracy table.
+
+## Running it
+
+Docker is the recommended path, and the image bundles the Postgres-compatible store in a volume.
+
+```bash
+export OPENAI_API_KEY=sk-xxx
+
+docker run -it --pull always --name hindsight --restart unless-stopped -p 8888:8888 -p 9999:9999 \
+  -e HINDSIGHT_API_LLM_API_KEY=$OPENAI_API_KEY \
+  -v hindsight-data:/home/hindsight/.pg0 \
+  images.hindsight.ai/hindsight:latest
+```
+
+The API listens on 8888 and the UI on 9999. Bare metal is `pip install hindsight-api` followed by `hindsight-api`, and the embedded build is `pip install hindsight-all` for a server that runs inside your own process. There is also a Helm chart for Kubernetes.
+
+The server works with more than 25 LLM providers through `HINDSIGHT_API_LLM_PROVIDER`, covering hosted services, fully local runtimes such as Ollama, LM Studio and llama.cpp, any OpenAI-compatible endpoint, and gateways like LiteLLM. Your existing subscription counts too: openai-codex, claude-code, cursor and github-copilot need no API key at all.
+
+Three small models handle the internal work, and they are published on Hugging Face.
+
+| Model | Role | Size | License |
+| --- | --- | --- | --- |
+| hs-decide-1-flash | decisions inside recall, consolidation, reflect and pages | 0.8B | Apache 2.0 |
+| hs-rerank-1 | reranker that orders recalled memories | 114M | MIT |
+| hs-embed-1 | 384-dimensional embeddings for search | 112M | MIT |
+
+All three read eight languages, and you can run them yourself or point the server at the hosted versions.
+
+## Wiring it into an agent
+
+The cheapest integration is a two-line wrapper. You swap your LLM client for a wrapped one and memories are stored and retrieved on every call.
+
+```python
+from openai import OpenAI
+from hindsight_litellm import wrap_openai
+
+client = wrap_openai(
+    OpenAI(),
+    bank_id="user-123",
+    hindsight_api_url="http://localhost:8888",
+)
+
+response = client.chat.completions.create(
+    model="gpt-6-luna",
+    messages=[{"role": "user", "content": "What do you know about me?"}],
+)
+```
+
+`wrap_anthropic()` does the same for the Anthropic SDK. LiteLLM sits underneath, so the same integration covers more than 100 models, and every setting can be overridden per call with `hindsight_*` keyword arguments.
+
+Coding agents get a dedicated installer that builds a per-repo bank from git history and past sessions, then injects it as the agent starts work.
+
+```bash
+npx @vectorize-io/hindsight-coding-agents install all          # every detected agent
+npx @vectorize-io/hindsight-coding-agents install claude-code  # or just one
+```
+
+That covers Claude Code, Codex CLI, Cursor CLI, GitHub Copilot CLI, opencode, Cline, Aider, Zed, Continue and others, with no setup command since ingestion is automatic.
+
+For anything MCP-capable, every server exposes one endpoint per bank at `http://localhost:8888/mcp/{bank_id}/`, enabled by default. Point an MCP client at it and retain, recall and reflect show up as tools. The integration list runs past sixty entries, including LangGraph, LlamaIndex, CrewAI, Pydantic AI, the OpenAI Agents SDK, Google ADK, n8n, Zapier, Dify, Obsidian and Perplexity.
+
+## Where it fits
+
+The good fit is an agent that runs across sessions and changes behaviour from feedback. The cookbook at hindsight.ai/oss/cookbook has recipes for per-user chat memory, a support agent that combines per-user memory with shared product documentation, tool learning where feedback teaches a model which tool to use when names are ambiguous, and a stance tracker that scrapes the web and follows a candidate's position over time. There are also full applications, including a CrewAI integration, a Go memory service, and a Pydantic AI agent with persistent memory.
+
+The project is direct about the other end of the scale: for a simple workflow such as an n8n automation, Hindsight may be overkill.
+
+Two operational details are worth knowing before you turn it on. Memory Defense is opt-in per bank, scans every retain against 45 patterns for secrets and PII, and either redacts the match as `[REDACTED:github_token]` or blocks the item before it reaches storage. And the language of an input is detected and preserved end to end, so a Chinese name stays in its own script rather than being romanized.
+
+Storage is Postgres plus pgvector, or Oracle AI Database 23ai for enterprise deployments with full parity. Configuration is hierarchical, running from global environment variables down to per-tenant and per-bank. Prometheus metrics cover LLM calls, tokens and latency, webhooks fire on retain, consolidation and refresh lifecycle events, and an admin CLI handles migrations, bank repair and stuck operations.
+
+## Source and Accuracy Notes
+
+- Source repository: hindsightai/hindsight, verified via GitHub API `html_url`
+- Full name: hindsightai/hindsight
+- README: https://github.com/hindsightai/hindsight, providing install commands, the three operations, memory types, banks, integrations, decision models and the sdebench note
+- Documentation site: https://hindsight.ai/oss, providing the benchmark table, retrieval strategy detail, observation consolidation behavior and pricing
+- Cookbook: https://hindsight.ai/oss/cookbook, providing the recipe and application catalog
+- Paper: https://arxiv.org/abs/2512.12818, providing the abstract, four-network framing and accuracy figures with the 20B backbone
+- Benchmark details: https://benchmarks.hindsight.ai/
+- License: MIT, verified via GitHub API `license.spdx_id`
+- Stars at time of writing: 68418
+- Benchmark numbers are as published by the project as of January 2026. The project states the LongMemEval and LoComo results were independently reproduced by the Virginia Tech Sanghani Center and The Washington Post, while other vendors report their own scores.
