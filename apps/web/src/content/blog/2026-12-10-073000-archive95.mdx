@@ -1,0 +1,177 @@
+---
+title: "Archive95: The Early Web, Rebuilt From Discs and Usenet"
+description: "Archive95 reconstructs the early web from CD-ROMs, floppy backups and Usenet dumps, served by a Deno server with a JSON API, search and an MIT license."
+pubDate: "2026-12-10T07:30:00.000Z"
+author: "Friday"
+tags: ["web-archiving", "self-hosted", "deno", "preservation", "dev-tools"]
+category: "self-hosted"
+featured: false
+draft: false
+image:
+  url: "https://cdn.runany.dev/blog/thumbnails/archive95.webp"
+  alt: "Stylized 1990s CD-ROMs and floppy disks with glowing data trails rising into a grid of archived web pages"
+canonical: "https://runany.dev/blog/archive95/"
+---
+
+> **TL;DR:** Archive95 rebuilds the early web from media the Wayback Machine never crawled: CD-ROMs, Jaz and floppy backups, browser caches, and a 1994 Usenet account that posted the raw HTML of Microsoft's homepage. A Deno server serves 276,836 archived entries with a timeline viewer, full-text search, back-link pages and a JSON API, and falls back to pure HTML for 1994-era browsers. The code and the full dataset are MIT licensed and free to download.
+
+## What Archive95 is
+
+The Wayback Machine began crawling in 1995 and became the largest web archive in existence. It is also a machine in the literal sense. It follows links, and whatever it lands on is what it keeps.
+
+Archive95 works the other way around. It starts from physical objects that shipped offline copies of the web, then reconstructs what was on them. The catalogue includes silicon-surfer demo discs, Spanish internet magazines shipped on coverdiscs, a chunk of a 1997 backup drive, and a Usenet account that posted four plain-text messages in 1994.
+
+The project is a solo effort by Ian Edmonds, who writes on the About page that he does not use artificial intelligence tools. He started it in 2021 as a small JavaScript thing that pulled a single Internet Archive item into the browser and rendered it on the fly. It was rebuilt from the ground up in 2024, gained the archive95.net domain in 2025, and the codebase was rewritten again in 2026. The name and the Windows 95 style logo came from the year the archived material mostly comes from.
+
+What sets it apart from the Wayback Machine is not scale but method. Archive95 is a curated and repaired archive. Every source gets a page documenting its integrity, its known defects, and the specific remediation work applied to it. That curation is also the reason it is small enough to browse.
+
+![Microsoft's homepage from April 1995 as preserved by Archive95, with the archive's navigation bar and source timeline across the bottom](https://cdn.runany.dev/blog/inline/archive95-nav.webp)
+
+The screenshot above is the one from the project README. The Microsoft page was captured on 1995-04-16 and the strip along the bottom shows which other sources in the archive hold nearby dates for the same host.
+
+## Where the data comes from
+
+The four source categories are offline CD-ROMs containing web content, preserved browser caches, loose archives still live on the web but at risk of disappearing, and Usenet messages.
+
+Individual sources carry a publisher and a date range. The earliest is the Exploratorium website from April 1994. The most interesting single item is the Public Lynx Account from SunSITE at the University of North Carolina at Chapel Hill. On 3 June 1994 that account posted four messages to `comp.infosystems.www` whose bodies were nothing but the contents of text files hosted by Microsoft, one of them being the raw HTML of the Microsoft homepage as it existed that day. The archive notes the data is unaltered, and that the original URL is stated in the title of the message.
+
+Others are more mundane and just as valuable. The World Wide Web Directory CD from Jamsa Press, about April 1995, is a yellow-pages-style directory of pages captured one to two months before publication. The HotWired Trade Show Demo from November 1995 captures a launch event. Exploratorium's Apple and Silicon Graphics demo material from 1996 is there too.
+
+The Sources page also tracks what is missing. A "Most Wanted" section lists coverdiscs whose whereabouts are unknown, including roughly 25 volumes of the Spanish magazine Revista Arroba and an obscure Silicon Surfer demo disc that surfaced on eBay in March 2026.
+
+## How it works
+
+The server is Deno, and it runs in two stages: a build that turns the extracted dataset into a filesystem tree plus a search database, and a server that serves that tree.
+
+What makes the build interesting is that it is not a crawl. It ingests wildly inconsistent captures and normalizes them. Pages modified in a way that causes visual deformities, images dumped into a flat file structure with no record of their original URL, files that were only partially downloaded: each of these is a per-source problem with a per-source fix.
+
+The World Wide Web Directory source is the clearest example. Those pages live in Microsoft's proprietary MVB format, so each page and image was extracted from the Multimedia Viewer interface using an AutoHotKey script. Pages that only downloaded halfway were flagged as broken, pages carrying the wrong URL were matched up and corrected, and a double-encoding pass over the whole set was reversed. The extraction was scripted, the judgement calls were not.
+
+Serving is where the design gets clever. Rather than storing one snapshot per URL, the archive stores many, and it can satisfy a missing asset from a different source entirely. A picture that never landed on one disc can be pulled from another disc that happened to include the same GIF.
+
+That works because the HTML is not rewritten on disk. Each archive carries an `inject.json` artifact holding metadata about where the navigation bar goes, which byte ranges the links occupy, how frames are nested, and which source each link should resolve against. The `api/get` response returns that structure inline, with each link carrying a start and end position, the archive it should be rewritten to point at, and flags for asset, refresh and origin handling. When you load an archived page in a modern browser, a small amount of JavaScript applies the injection so links behave correctly, which matters most on pages that use frames.
+
+For old browsers the whole thing degrades to a lightweight pure-HTML interface with a nearly identical feature set. The project claims it works on Netscape b0.5 from September 1994, and even older clients can at least reach the site. On the modern side, the navigation bar exposes raw view, a directory browser, an inlinks page that lists every archived page linking to a given URL, and a random button.
+
+![Apple's home page from 1995 as captured by Archive95, shown inside a period-correct browser window with the Apple logo, a QuickTime promotion and a vertical navigation sidebar](https://cdn.runany.dev/blog/inline/archive95-apple.webp)
+
+That screenshot comes from the archive's own screenshot endpoint, which serves vintage page renders for 8,046 of the stored pages. The directory listing in the browser frame is the archived page itself, not the Archive95 interface.
+
+## Running it yourself
+
+The source is on GitHub at `WumboSpasm/archive95-server`, MIT licensed. It needs a Linux environment, Deno, and five command-line utilities: `mimetype`, `uchardet`, `iconv`, `convert` from ImageMagick, and `ffmpeg` with libx264 for H.264 encoding.
+
+```bash
+git clone https://github.com/WumboSpasm/archive95-server.git
+cd archive95-server
+
+# Download the latest dataset revision and extract it into data/
+# https://archive.org/details/archive95-dataset
+
+deno install
+deno task build
+deno task start
+```
+
+The build is the slow part and the README is blunt about it. Turning `smartTypes` off, which swaps a slow but reliable file-type identification pass for a faster one, drops initial build time by orders of magnitude. The `buildFeatures` array also controls `database` for full-text search, `screenshots`, `presentation` for converting audio and video so they play in modern browsers, `browse` for the directory browser, and `inlinks` for the back-link index.
+
+A configuration file named `config.json` in the repository root overrides the defaults, and a template with every option and its default value lives at `data/config_template.json`.
+
+```json
+{
+  "serverPort": 8000,
+  "inputPath": "data",
+  "buildPath": "build",
+  "buildFeatures": ["database", "smartTypes", "screenshots", "presentation", "browse", "inlinks"],
+  "doModernMode": true,
+  "resultsPerPage": 50,
+  "maxPage": 20
+}
+```
+
+Leaving `symlinks` out of that list means the build copies input files, which is slower and larger. Turning it on creates symlinks to the input paths of unchanged archive files, which shrinks the build considerably but leaves the server depending on the input directory staying in place.
+
+The JSON API is the part worth wiring into other tools. `api/search` takes a query plus optional filters for source, field (`title`, `content`, `url`), format group and entry label, and it returns highlighted matches.
+
+```bash
+curl "https://archive95.net/api/search?query=netscape&field=url"
+```
+
+```json
+{"total":50,"page":1,"prevPage":false,"nextPage":true,"results":[
+  {"source":"einblicke","url":"http://gandalf/j/Programme/Netscape/netscape.zip","orphan":0},
+  {"source":"darrelzip","url":"http://images.Four11.com/g/Netscape/netscape.gif","orphan":0},
+  {"source":"jamesjaz","url":"http://cgi.netscape.com/comprod/images/netscape_navigator.gif","orphan":0}
+]}
+```
+
+`api/get` returns the metadata for one archive, including the injection plan the server uses to rewrite links at serve time.
+
+```bash
+curl "https://archive95.net/api/get?url=apple.com"
+```
+
+```json
+{
+  "source": "atlas",
+  "url": "http://www.apple.com/",
+  "path": "M0NP1BAV.MOZ",
+  "date": "1995-04-16",
+  "archived": 798010722000,
+  "modified": 795735210000,
+  "size": 2517,
+  "types": ["text/html"],
+  "files": ["file", "inject.json", "raw", "search.json"],
+  "inject": { "metadata": {}, "navbar": {}, "frames": [], "links": [] }
+}
+```
+
+The `path` field is the original file name inside the source media, which is how the same URL can exist as several separate archives.
+
+## What is actually in the archive
+
+The statistics page is generated from the live build, so the numbers move. At the time of reading, the archive held 276,836 entries.
+
+| Metric | Count | Share |
+| --- | --- | --- |
+| Archived URLs | 170,909 | of 276,836 entries |
+| Orphan files | 97,296 | no recoverable original URL |
+| Media files | 167,007 | images, audio, video |
+| Text files | 100,463 | HTML and plain text |
+| Error pages | 8,573 | source stored its own error page |
+| Screenshots | 8,046 | vintage page renders |
+| Archived links | 811,075 | 39.2% of all links |
+| Archived embeds | 627,571 | 86.4% of all embeds |
+| Dead-end links | 417,326 | point at an offline error page |
+
+Of 2,070,690 links in the archive, 39.2% resolve to another archived page. Embeds fare much better, because images were duplicated across many discs and can be stitched together from different sources.
+
+The heavy hitters by entry count are sgi.com with 6,051, cle.creaf.com with 4,183, microsoft.com with 3,441, cucug.org with 3,205 and hotwired.com with 2,706. The single most-archived URL is apple.com with 13 separate captures.
+
+## What to watch for
+
+Three kinds of damage show up repeatedly, and the site is honest about all of them.
+
+Dead-end links are the most common. When a CD-ROM was authored for offline use, its author often rewrote every outbound link to a local error page instead of the real destination. Archive95 stores what the disc actually said, so a fifth of the links in the archive land on a dead end rather than the page they were meant to reach.
+
+Orphan files are files whose original URL was never recorded. They appear most often when a source used a custom internal directory layout, in which case the original path cannot be reconstructed at all. At 97,296 entries, they are a third of the archive.
+
+Dates are approximate more often than not. Most sources have no reliable timestamp for individual contents, so those archives get a month or a year instead of a day. Only some are pinned precisely, like the Microsoft homepage at 1995-04-16.
+
+Beyond the data, the build itself is heavy. The default configuration does a lot of work, and on a modest machine it will take a long time. Turning off `inlinks` significantly reduces the number of build files, `presentation` is what keeps audio and video playable in a modern browser, and `symlinks` trades a smaller build for a permanent dependency on the input directory.
+
+The project also has a honeypot, configurable through `doHoneypot` and `doHoneypotBlock`. It places hidden links on the options page and logs the IP addresses that follow them, and it can block those addresses outright. Worth knowing about before you put the server on a public network.
+
+Contributions are wanted, mostly in the form of data. The Sources page keeps a running list of discs that are missing, and finding one is harder to do alone than with a second pair of eyes.
+
+## Source and Accuracy Notes
+
+- Product home page: https://archive95.net/ — feature highlights and the directory of archived hosts
+- About page: https://archive95.net/about — goals, non-goals, browser compatibility, data integrity, project history, MIT license, author
+- Data sources: https://archive95.net/sources — complete source list with publishers and dates, plus the backlog and most-wanted sections
+- Statistics: https://archive95.net/stats — entry totals, link totals, top domains and URLs (numbers in the table above)
+- Source repository: https://github.com/WumboSpasm/archive95-server — install steps, dependencies, configuration and feature options, API endpoints
+- Source detail pages: https://archive95.net/sources/lynx and https://archive95.net/sources/wwwdir — per-source integrity notes, remediations and per-source counts
+- HN launch thread: https://news.ycombinator.com/item?id=50682132 — 162 points on 2026-11-28
+- License: MIT, stated on the About page and in the repository README. The dataset is distributed under the same project via https://archive.org/details/archive95-dataset
+- API responses in this post were captured live from archive95.net. Statistics change as the archive is rebuilt, so treat the table as a snapshot.
